@@ -1332,6 +1332,191 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(items[0]["status"], "done")
         self.assertNotIn("pid", items[0])
 
+    def test_email_outbox_flow(self) -> None:
+        import tempfile as _tempfile
+
+        key_tmp = _tempfile.TemporaryDirectory()
+        old_key = os.environ.get("CODATA_EMAIL_KEY_FILE")
+        os.environ["CODATA_EMAIL_KEY_FILE"] = str(Path(key_tmp.name) / "email.key")
+        try:
+            account = self.client.post(
+                "/api/email/accounts",
+                json={
+                    "scope": "personal",
+                    "label": "发件",
+                    "from_name": "运营",
+                    "from_email": "ops@example.com",
+                    "host": "smtp.example.com",
+                    "port": 587,
+                    "username": "ops@example.com",
+                    "password": "secret",
+                },
+            )
+            self.assertEqual(account.status_code, 200, account.text)
+            account_id = account.json()["id"]
+            adopted = self.client.patch(
+                f"/api/rounds/{self.round_id}/creators/xhs/u1",
+                json={"status": "adopted"},
+            )
+            self.assertEqual(adopted.status_code, 200, adopted.text)
+            email = self.client.post(
+                "/api/creators/xhs/u1/emails",
+                json={"email": "creator@example.com", "is_primary": True},
+            )
+            self.assertEqual(email.status_code, 200, email.text)
+            missing_template = self.client.post(
+                "/api/email/outbox/send",
+                json={
+                    "account_id": account_id,
+                    "recipients": [
+                        {
+                            "platform": "xhs",
+                            "user_id": "u1",
+                            "email": "creator@example.com",
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(missing_template.status_code, 400)
+
+            updated_account = self.client.patch(
+                f"/api/email/accounts/{account_id}",
+                json={
+                    "timezone": "UTC",
+                    "window_start": "00:00",
+                    "window_end": "23:59",
+                    "weekdays": [1, 2, 3, 4, 5, 6, 7],
+                    "jitter_seconds": 0,
+                    "min_interval_seconds": 1,
+                    "auto_mark_contacted": True,
+                },
+            )
+            self.assertEqual(updated_account.status_code, 200, updated_account.text)
+
+            empty_template = self.client.get("/api/email/template")
+            self.assertEqual(empty_template.status_code, 200, empty_template.text)
+            self.assertEqual(empty_template.json()["subject"], "")
+            updated_template = self.client.put(
+                "/api/email/template",
+                json={
+                    "subject": "合作邀请 {{nickname}}",
+                    "body": "你好 {{nickname}}",
+                },
+            )
+            self.assertEqual(updated_template.status_code, 200, updated_template.text)
+            self.assertEqual(
+                updated_template.json()["subject"], "合作邀请 {{nickname}}"
+            )
+            preview = self.client.post(
+                "/api/email/template/preview",
+                json={
+                    "subject": "合作邀请 {{nickname}}",
+                    "body": "你好 {{nickname}}",
+                },
+            )
+            self.assertEqual(preview.status_code, 200, preview.text)
+            self.assertIn("示例达人", preview.json()["subject"])
+
+            outbox = self.client.get("/api/email/outbox?platform=xhs&search=u1")
+            self.assertEqual(outbox.status_code, 200, outbox.text)
+            self.assertEqual(outbox.json()["total"], 1)
+            self.assertEqual(outbox.json()["items"][0]["status"], "ready")
+            queued = self.client.post(
+                "/api/email/outbox/send",
+                json={
+                    "account_id": account_id,
+                    "recipients": [
+                        {
+                            "platform": "xhs",
+                            "user_id": "u1",
+                            "email": "creator@example.com",
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(queued.status_code, 200, queued.text)
+            self.assertEqual(queued.json()["queued"], 1)
+            pending = self.client.get("/api/email/outbox?platform=xhs&status=pending")
+            self.assertEqual(pending.json()["total"], 1)
+            recipient_id = pending.json()["items"][0]["recipient_id"]
+            cancelled_recipient = self.client.post(
+                f"/api/email/outbox/{recipient_id}/cancel"
+            )
+            self.assertEqual(
+                cancelled_recipient.status_code, 200, cancelled_recipient.text
+            )
+            skipped = self.client.get("/api/email/outbox?platform=xhs&status=skipped")
+            self.assertEqual(skipped.json()["total"], 1)
+            self.assertEqual(skipped.json()["items"][0]["error_code"], "cancelled")
+        finally:
+            if old_key is None:
+                os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
+            else:
+                os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
+            key_tmp.cleanup()
+
+    def test_email_signature_and_logo(self) -> None:
+        updated = self.client.put(
+            "/api/email/signature",
+            json={
+                "enabled": True,
+                "brand_name": "Moidas",
+                "tagline": "工作台",
+                "website": "https://example.com",
+                "contact_email": "hello@example.com",
+                "contact_phone": "",
+                "address": "",
+                "footer_text": "Footer",
+                "accent_color": "#ff0000",
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertTrue(updated.json()["enabled"])
+        self.assertEqual(updated.json()["brand_name"], "Moidas")
+
+        preview = self.client.post(
+            "/api/email/signature/preview",
+            json={
+                "enabled": True,
+                "brand_name": "Moidas",
+                "tagline": "工作台",
+                "website": "https://example.com",
+                "contact_email": "hello@example.com",
+                "contact_phone": "",
+                "address": "",
+                "footer_text": "Footer",
+                "accent_color": "#ff0000",
+            },
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn("Moidas", preview.json()["html"])
+        self.assertIn("预览邮件", preview.json()["text"])
+
+        upload = self.client.post(
+            "/api/email/signature/logo",
+            files={"file": ("logo.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        )
+        self.assertEqual(upload.status_code, 200, upload.text)
+        logo_url = upload.json()["logo_url"]
+        self.assertIn("/api/email/signature/logo", logo_url)
+
+        anonymous = TestClient(api_server.app, base_url="http://127.0.0.1")
+        logo = anonymous.get("/api/email/signature/logo")
+        self.assertEqual(logo.status_code, 200)
+        self.assertEqual(logo.content, b"\x89PNG\r\n\x1a\n")
+        unauthenticated_upload = anonymous.post(
+            "/api/email/signature/logo",
+            files={"file": ("logo.png", b"\x89PNG\r\n\x1a\n", "image/png")},
+        )
+        self.assertIn(unauthenticated_upload.status_code, {401, 403})
+
+        deleted = self.client.delete("/api/email/signature/logo")
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(deleted.json()["logo_url"], "")
+        self.assertEqual(
+            anonymous.get("/api/email/signature/logo").status_code, 404
+        )
+
     def test_email_campaigns_targets_and_suppressions(self) -> None:
         import tempfile as _tempfile
 
@@ -1375,6 +1560,7 @@ class ApiTests(unittest.TestCase):
             ).json()
             self.assertEqual(targets["total"], 1)
             self.assertEqual(targets["items"][0]["email"], "creator@example.com")
+
 
             preview = self.client.post(
                 "/api/email/campaigns/preview",
@@ -1631,6 +1817,7 @@ class ApiTests(unittest.TestCase):
             account_id = account["id"]
             self.assertTrue(account["has_password"])
             self.assertTrue(account["can_manage"])
+            self.assertEqual(account["daily_limit"], 0)
             self.assertNotIn("password", account)
             self.assertNotIn("password_encrypted", account)
 

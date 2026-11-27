@@ -185,6 +185,83 @@ describe("CreatorSheet", () => {
     );
     expect((await screen.findAllByText("未联系")).length).toBeGreaterThan(0);
   });
+  it("does not resubmit adoption after assigning an owner and editing tags", async () => {
+    const adopted = {
+      ...detail,
+      status: "adopted",
+      status_label: "已采用",
+      updated_at: "review-v1",
+    } as CreatorDetail;
+    vi.mocked(api.getCreator).mockResolvedValue(adopted);
+    vi.mocked(api.getCreatorOwners).mockResolvedValue([
+      {
+        id: 2,
+        username: "同事",
+        role: "member",
+        can_collect: 1,
+        can_edit_leads: 0,
+      },
+    ]);
+    vi.mocked(api.assignCreator).mockClear();
+    vi.mocked(api.updateCreator).mockClear();
+    vi.mocked(api.assignCreator).mockResolvedValue({
+      ...adopted,
+      owner_user_id: 2,
+      owner_username: "同事",
+    });
+    vi.mocked(api.updateCreator).mockResolvedValue({
+      ...adopted,
+      owner_user_id: 2,
+      owner_username: "同事",
+      tags_manual: "咖啡",
+    });
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    render(
+      <TooltipProvider>
+        <QueryClientProvider client={queryClient}>
+          <RouterProvider
+            router={createMemoryRouter([{
+              path: "*",
+              element: (
+                <CreatorSheet
+                  roundId={1}
+                  detailKey="xhs|u1"
+                  statuses={[{ code: "adopted", label: "已采用", color: "", order: 1 }]}
+                  cooperationStatuses={[
+                    { code: "not_contacted", label: "未联系", color: "", order: 1 },
+                  ]}
+                  onClose={vi.fn()}
+                />
+              ),
+            }])}
+          />
+        </QueryClientProvider>
+      </TooltipProvider>,
+    );
+
+    await user.click(await screen.findByLabelText("调整跟进人"));
+    await user.click(await screen.findByRole("option", { name: "同事" }));
+    await user.click(await screen.findByRole("button", { name: "确认调整" }));
+    await waitFor(() =>
+      expect(api.assignCreator).toHaveBeenCalledWith(1, "xhs", "u1", 2),
+    );
+
+    await user.type(screen.getByLabelText("人工标签"), "咖啡");
+    await user.click(screen.getByRole("button", { name: "保存标注" }));
+    await waitFor(() => expect(api.updateCreator).toHaveBeenCalledTimes(1));
+
+    const payload = vi.mocked(api.updateCreator).mock.calls[0][3];
+    expect(payload).toEqual({
+      tags_manual: "咖啡",
+      expected_updated_at: "review-v1",
+    });
+    expect(payload).not.toHaveProperty("status");
+    expect(payload).not.toHaveProperty("expected_status");
+  });
 
 
 });

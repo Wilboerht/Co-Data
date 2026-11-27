@@ -35,6 +35,7 @@ class FakeSender:
         to,
         subject,
         body,
+        html_body=None,
         message_id=None,
         headers=None,
     ):
@@ -43,6 +44,7 @@ class FakeSender:
                 "to": to,
                 "subject": subject,
                 "body": body,
+                "html_body": html_body,
                 "message_id": message_id,
                 "headers": headers or {},
             }
@@ -155,6 +157,21 @@ class EmailWorkerTests(unittest.TestCase):
         )
         campaign = self.db.email_campaign_detail(campaign_id)
         self.assertEqual(campaign["status"], "completed")
+
+    def test_zero_daily_limits_are_unlimited(self) -> None:
+        self.db.update_email_account(self.account_id, daily_limit=0)
+        self._campaign(
+            users=[("u1", "one@example.com"), ("u2", "two@example.com")],
+            daily_limit=0,
+        )
+        sender = FakeSender()
+        run_once(self.db, sender=sender, now=FIXED_NOW)
+        run_once(
+            self.db,
+            sender=sender,
+            now=FIXED_NOW + timedelta(seconds=2),
+        )
+        self.assertEqual(len(sender.calls), 2)
 
     def test_daily_limit_blocks_second_send(self) -> None:
         campaign_id = self._campaign(
@@ -442,6 +459,37 @@ class EmailWorkerTests(unittest.TestCase):
         recipient = self.db.email_campaign_recipients(campaign_id)["items"][0]
         self.assertEqual(recipient["manual_retries"], 3)
         self.assertEqual(recipient["status"], "failed")
+
+    def test_html_signature_and_logo_are_sent(self) -> None:
+        self.db.update_email_signature(
+            enabled=True,
+            brand_name="Moidas",
+            tagline="Workspace",
+            website="https://example.com",
+            accent_color="#ff0000",
+        )
+        self.db.set_email_signature_logo(
+            logo_path="a" * 32 + ".png",
+            logo_content_type="image/png",
+            updated_by=1,
+        )
+        self._campaign(users=[("u1", "one@example.com")])
+        sender = FakeSender()
+        run_once(
+            self.db,
+            sender=sender,
+            now=FIXED_NOW,
+            public_url="https://codata.example.com",
+        )
+        call = sender.calls[0]
+        self.assertIn("Moidas", call["body"])
+        self.assertIsNotNone(call["html_body"])
+        self.assertIn("Moidas", call["html_body"])
+        self.assertIn(
+            "https://codata.example.com/api/email/signature/logo?v=",
+            call["html_body"],
+        )
+        self.assertIn("List-Unsubscribe", call["headers"])
 
     def test_worker_lock_is_singleton(self) -> None:
         self.assertTrue(self.db.acquire_email_worker("a", now=FIXED_NOW.isoformat()))

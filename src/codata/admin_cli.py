@@ -286,6 +286,12 @@ def _backup(
             attachments, target / "cooperation_attachments", dirs_exist_ok=True
         )
         copied.append("cooperation_attachments")
+    email_assets = settings.output_dir / "email_assets"
+    if email_assets.is_dir():
+        shutil.copytree(
+            email_assets, target / "email_assets", dirs_exist_ok=True
+        )
+        copied.append("email_assets")
     files = []
     for path in sorted(target.rglob("*")):
         if not path.is_file() or path.name == "manifest.json":
@@ -342,7 +348,7 @@ def _restore(
         print("备份校验通过（未写入任何数据）")
         return
     if not yes:
-        raise SystemExit("恢复会覆盖当前数据库、env 和合作附件；确认后加 --yes")
+        raise SystemExit("恢复会覆盖当前数据库、env、合作附件和邮件签名资源；确认后加 --yes")
     runtime_env = runtime_env if runtime_env is not None else runtime_env_path()
     try:
         with Database(settings.output_dir) as db:
@@ -371,6 +377,12 @@ def _restore(
         shutil.rmtree(attachments_target, ignore_errors=True)
         shutil.copytree(attachments_src, attachments_target)
         print(f"已恢复: {attachments_target}")
+    assets_src = source_dir / "email_assets"
+    if assets_src.is_dir():
+        assets_target = settings.output_dir / "email_assets"
+        shutil.rmtree(assets_target, ignore_errors=True)
+        shutil.copytree(assets_src, assets_target)
+        print(f"已恢复: {assets_target}")
     ok, detail, _schema = _db_integrity(target_db)
     if not ok:
         raise SystemExit(f"恢复后的数据库完整性检查失败: {detail}")

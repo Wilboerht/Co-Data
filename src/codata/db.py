@@ -69,7 +69,7 @@ class JobBusyError(RuntimeError):
     """A round already has a pending or running job."""
 
 
-SCHEMA_VERSION = 21
+SCHEMA_VERSION = 24
 
 LEAD_IDENTITY_STATUSES = {"unverified", "verified", "mismatch", "not_found"}
 
@@ -476,8 +476,16 @@ CREATE TABLE IF NOT EXISTS email_accounts (
     username TEXT NOT NULL,
     password_encrypted TEXT NOT NULL,
     key_fingerprint TEXT NOT NULL DEFAULT '',
-    daily_limit INTEGER NOT NULL DEFAULT 20,
+    daily_limit INTEGER NOT NULL DEFAULT 0,
     min_interval_seconds INTEGER NOT NULL DEFAULT 60,
+    template_subject TEXT NOT NULL DEFAULT '',
+    template_body TEXT NOT NULL DEFAULT '',
+    timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+    window_start TEXT NOT NULL DEFAULT '09:00',
+    window_end TEXT NOT NULL DEFAULT '18:00',
+    weekdays TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
+    jitter_seconds INTEGER NOT NULL DEFAULT 30,
+    auto_mark_contacted INTEGER NOT NULL DEFAULT 1,
     enabled INTEGER NOT NULL DEFAULT 1,
     last_test_at TEXT,
     last_test_error TEXT,
@@ -489,6 +497,35 @@ CREATE TABLE IF NOT EXISTS email_accounts (
 );
 
 CREATE INDEX IF NOT EXISTS idx_email_accounts_owner ON email_accounts (owner_user_id);
+CREATE TABLE IF NOT EXISTS email_template (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    subject TEXT NOT NULL DEFAULT '',
+    body TEXT NOT NULL DEFAULT '',
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+INSERT OR IGNORE INTO email_template (id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS email_signature (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    brand_name TEXT NOT NULL DEFAULT '',
+    tagline TEXT NOT NULL DEFAULT '',
+    website TEXT NOT NULL DEFAULT '',
+    contact_email TEXT NOT NULL DEFAULT '',
+    contact_phone TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    footer_text TEXT NOT NULL DEFAULT '',
+    accent_color TEXT NOT NULL DEFAULT '#1c1917',
+    logo_path TEXT NOT NULL DEFAULT '',
+    logo_content_type TEXT NOT NULL DEFAULT '',
+    updated_by INTEGER,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+INSERT OR IGNORE INTO email_signature (id) VALUES (1);
+
 CREATE INDEX IF NOT EXISTS idx_email_accounts_scope ON email_accounts (scope, enabled);
 
 CREATE TABLE IF NOT EXISTS creator_emails (
@@ -601,6 +638,10 @@ CREATE INDEX IF NOT EXISTS idx_email_recipients_email_sent
 ON email_recipients (email_normalized, status, sent_at);
 CREATE INDEX IF NOT EXISTS idx_email_recipients_creator_sent
 ON email_recipients (creator_platform, creator_user_id, status, sent_at);
+CREATE INDEX IF NOT EXISTS idx_email_recipients_creator_latest
+ON email_recipients (creator_platform, creator_user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_creator_emails_primary
+ON creator_emails (platform, user_id, is_primary DESC, id);
 
 CREATE TABLE IF NOT EXISTS email_unsubscribe_tokens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -905,6 +946,9 @@ class Database:
         self._migrate_email_v19(current)
         self._migrate_email_v20(current)
         self._migrate_email_v21(current)
+        self._migrate_email_v22(current)
+        self._migrate_email_v23(current)
+        self._migrate_email_v24(current)
         self._ensure_creator_round_added_at()
         self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._conn.commit()
@@ -1245,6 +1289,105 @@ class Database:
                         "UPDATE email_campaigns SET weekdays = ? WHERE id = ?",
                         (json.dumps(sorted({day + 1 for day in days})), campaign["id"]),
                     )
+
+
+    def _migrate_email_v22(self, current: int) -> None:
+        if current >= 22:
+            return
+        with self._conn:
+            columns = {
+                row["name"]
+                for row in self._conn.execute(
+                    "PRAGMA table_info(email_accounts)"
+                ).fetchall()
+            }
+            additions = {
+                "template_subject": "TEXT NOT NULL DEFAULT ''",
+                "template_body": "TEXT NOT NULL DEFAULT ''",
+                "timezone": "TEXT NOT NULL DEFAULT 'Asia/Shanghai'",
+                "window_start": "TEXT NOT NULL DEFAULT '09:00'",
+                "window_end": "TEXT NOT NULL DEFAULT '18:00'",
+                "weekdays": "TEXT NOT NULL DEFAULT '[1,2,3,4,5]'",
+                "jitter_seconds": "INTEGER NOT NULL DEFAULT 30",
+                "auto_mark_contacted": "INTEGER NOT NULL DEFAULT 1",
+            }
+            for name, ddl in additions.items():
+                if name not in columns:
+                    self._conn.execute(
+                        f"ALTER TABLE email_accounts ADD COLUMN {name} {ddl}"
+                    )
+
+
+    def _migrate_email_v23(self, current: int) -> None:
+        if current >= 23:
+            return
+        with self._conn:
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS email_signature (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    brand_name TEXT NOT NULL DEFAULT '',
+                    tagline TEXT NOT NULL DEFAULT '',
+                    website TEXT NOT NULL DEFAULT '',
+                    contact_email TEXT NOT NULL DEFAULT '',
+                    contact_phone TEXT NOT NULL DEFAULT '',
+                    address TEXT NOT NULL DEFAULT '',
+                    footer_text TEXT NOT NULL DEFAULT '',
+                    accent_color TEXT NOT NULL DEFAULT '#1c1917',
+                    logo_path TEXT NOT NULL DEFAULT '',
+                    logo_content_type TEXT NOT NULL DEFAULT '',
+                    updated_by INTEGER,
+                    updated_at TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
+            self._conn.execute(
+                "INSERT OR IGNORE INTO email_signature (id) VALUES (1)"
+            )
+
+
+    def _migrate_email_v24(self, current: int) -> None:
+        if current >= 24:
+            return
+        with self._conn:
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS email_template (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    subject TEXT NOT NULL DEFAULT '',
+                    body TEXT NOT NULL DEFAULT '',
+                    updated_by INTEGER,
+                    updated_at TEXT NOT NULL DEFAULT ''
+                )
+                """
+            )
+            self._conn.execute(
+                "INSERT OR IGNORE INTO email_template (id) VALUES (1)"
+            )
+            row = self._conn.execute(
+                "SELECT subject, body FROM email_template WHERE id = 1"
+            ).fetchone()
+            if row and not str(row["subject"] or "").strip() and not str(
+                row["body"] or ""
+            ).strip():
+                legacy = self._conn.execute(
+                    "SELECT template_subject, template_body, updated_at "
+                    "FROM email_accounts "
+                    "WHERE TRIM(template_subject) <> '' OR TRIM(template_body) <> '' "
+                    "ORDER BY updated_at DESC, id DESC LIMIT 1"
+                ).fetchone()
+                if legacy:
+                    self._conn.execute(
+                        "UPDATE email_template SET subject = ?, body = ?, "
+                        "updated_at = ? WHERE id = 1",
+                        (
+                            str(legacy["template_subject"] or ""),
+                            str(legacy["template_body"] or ""),
+                            str(legacy["updated_at"] or utc_now()),
+                        ),
+                    )
+
 
     def _migrate_cooperation_cases_v13(self, current: int) -> None:
         if current >= 13:
@@ -8277,6 +8420,14 @@ class Database:
         key_fingerprint: str,
         daily_limit: int,
         min_interval_seconds: int = 60,
+        template_subject: str = "",
+        template_body: str = "",
+        timezone: str = "Asia/Shanghai",
+        window_start: str = "09:00",
+        window_end: str = "18:00",
+        weekdays: str = "[1,2,3,4,5]",
+        jitter_seconds: int = 30,
+        auto_mark_contacted: bool = True,
         created_by: int | None,
     ) -> int:
         scope = str(scope or "personal").strip().lower()
@@ -8305,7 +8456,7 @@ class Database:
             raise ValueError("SMTP 用户名不能为空")
         if not password_encrypted:
             raise ValueError("SMTP 密码不能为空")
-        limit = max(1, min(500, int(daily_limit or 20)))
+        limit = max(0, min(500, int(daily_limit or 0)))
         now = utc_now()
         with self._conn:
             cur = self._conn.execute(
@@ -8314,8 +8465,11 @@ class Database:
                 (scope, owner_user_id, label, from_name, from_email, reply_to,
                  host, port, security, username, password_encrypted,
                  key_fingerprint, daily_limit, min_interval_seconds,
+                 template_subject, template_body, timezone, window_start,
+                 window_end, weekdays, jitter_seconds, auto_mark_contacted,
                  enabled, created_by, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                        ?, ?, ?, ?, 1, ?, ?, ?)
                 """,
                 (
                     scope,
@@ -8332,6 +8486,14 @@ class Database:
                     str(key_fingerprint or ""),
                     limit,
                     max(1, min(3600, int(min_interval_seconds or 60))),
+                    str(template_subject or "").strip()[:200],
+                    str(template_body or ""),
+                    str(timezone or "Asia/Shanghai")[:64],
+                    str(window_start or "09:00"),
+                    str(window_end or "18:00"),
+                    str(weekdays or "[1,2,3,4,5]"),
+                    max(0, min(600, int(jitter_seconds or 0))),
+                    1 if auto_mark_contacted else 0,
                     created_by,
                     now,
                     now,
@@ -8380,6 +8542,14 @@ class Database:
             "key_fingerprint",
             "daily_limit",
             "min_interval_seconds",
+            "template_subject",
+            "template_body",
+            "timezone",
+            "window_start",
+            "window_end",
+            "weekdays",
+            "jitter_seconds",
+            "auto_mark_contacted",
             "enabled",
             "last_test_at",
             "last_test_error",
@@ -8411,11 +8581,35 @@ class Database:
                 raise ValueError("SMTP 主机格式不正确")
             updates["host"] = host
         if "daily_limit" in updates:
-            updates["daily_limit"] = max(1, min(500, int(updates["daily_limit"] or 20)))
+            updates["daily_limit"] = max(
+                0, min(500, int(updates["daily_limit"] or 0))
+            )
         if "min_interval_seconds" in updates:
             updates["min_interval_seconds"] = max(
                 1, min(3600, int(updates["min_interval_seconds"] or 60))
             )
+        if "template_subject" in updates:
+            updates["template_subject"] = str(
+                updates["template_subject"] or ""
+            ).strip()[:200]
+        if "template_body" in updates:
+            updates["template_body"] = str(updates["template_body"] or "")
+        if "timezone" in updates:
+            updates["timezone"] = str(
+                updates["timezone"] or "Asia/Shanghai"
+            )[:64]
+        if "window_start" in updates:
+            updates["window_start"] = str(updates["window_start"] or "09:00")
+        if "window_end" in updates:
+            updates["window_end"] = str(updates["window_end"] or "18:00")
+        if "weekdays" in updates:
+            updates["weekdays"] = str(updates["weekdays"] or "[1,2,3,4,5]")
+        if "jitter_seconds" in updates:
+            updates["jitter_seconds"] = max(
+                0, min(600, int(updates["jitter_seconds"] or 0))
+            )
+        if "auto_mark_contacted" in updates:
+            updates["auto_mark_contacted"] = 1 if updates["auto_mark_contacted"] else 0
         connection_fields = {
             "from_email",
             "host",
@@ -8626,7 +8820,8 @@ class Database:
         creator_cooldown_days: int = 90,
     ) -> dict[str, Any]:
         conditions = [
-            "c.cooperation_status = 'not_contacted'",
+            "COALESCE(NULLIF(TRIM(c.cooperation_status), ''), 'not_contacted') "
+            "= 'not_contacted'",
             "EXISTS (SELECT 1 FROM creator_rounds cr "
             "WHERE cr.platform = c.platform AND cr.user_id = c.user_id "
             "AND cr.status = 'adopted'"
@@ -8742,6 +8937,328 @@ class Database:
             "page_size": page_size,
         }
 
+
+    def email_outbox(
+        self,
+        *,
+        search: str = "",
+        platform: str = "",
+        round_id: int | None = None,
+        owner: str = "all",
+        status: str = "",
+        page: int = 1,
+        page_size: int = 50,
+        cooldown_days: int = 30,
+        creator_cooldown_days: int = 90,
+    ) -> dict[str, Any]:
+        valid_statuses = {
+            "ready",
+            "pending",
+            "sending",
+            "sent",
+            "failed",
+            "skipped",
+            "cooldown",
+            "suppressed",
+            "missing_email",
+            "not_adopted",
+        }
+        status_filter = status if status in valid_statuses else ""
+        now = datetime.now(timezone.utc)
+        email_cutoff = datetime.fromtimestamp(
+            now.timestamp() - max(0, int(cooldown_days)) * 86400,
+            tz=timezone.utc,
+        ).isoformat()
+        creator_cutoff = datetime.fromtimestamp(
+            now.timestamp() - max(0, int(creator_cooldown_days)) * 86400,
+            tz=timezone.utc,
+        ).isoformat()
+        adopted_expr = (
+            "EXISTS (SELECT 1 FROM creator_rounds cr "
+            "WHERE cr.platform = c.platform AND cr.user_id = c.user_id "
+            "AND cr.status = 'adopted'"
+            + (" AND cr.round_id = ?" if round_id is not None else "")
+            + ")"
+        )
+        conditions = [
+            adopted_expr
+            if round_id is not None
+            else f"({adopted_expr} OR e.email IS NOT NULL)",
+            "(COALESCE(NULLIF(TRIM(c.cooperation_status), ''), 'not_contacted') "
+            "= 'not_contacted' OR lr.id IS NOT NULL)",
+        ]
+        params: list[Any] = []
+        if round_id is not None:
+            params.append(int(round_id))
+        if platform:
+            conditions.append("c.platform = ?")
+            params.append(platform)
+        query = search.strip()
+        if query:
+            like = f"%{query}%"
+            conditions.append(
+                "(c.nickname LIKE ? OR c.user_id LIKE ? OR COALESCE(e.email, '') LIKE ?)"
+            )
+            params.extend([like, like, like])
+        owner_filter = str(owner or "all")
+        if owner_filter == "unassigned":
+            conditions.append("c.follow_up_user_id IS NULL")
+        elif owner_filter not in {"", "all"}:
+            conditions.append("c.follow_up_user_id = ?")
+            params.append(int(owner_filter))
+        where = " AND ".join(f"({item})" for item in conditions)
+        cte = """
+            WITH primary_emails AS (
+                SELECT platform, user_id, email, email_normalized,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY platform, user_id
+                           ORDER BY is_primary DESC, id ASC
+                       ) AS rn
+                FROM creator_emails
+            ),
+            latest_recipients AS (
+                SELECT r.*, ROW_NUMBER() OVER (
+                    PARTITION BY r.creator_platform, r.creator_user_id
+                    ORDER BY r.id DESC
+                ) AS rn
+                FROM email_recipients r
+            ),
+            base AS (
+                SELECT c.platform, c.user_id, c.nickname, c.avatar, c.fans,
+                       c.profile_url, c.follow_up_user_id,
+                       COALESCE(u.username, '') AS owner_username,
+                       c.cooperation_status,
+                       EXISTS (SELECT 1 FROM creator_rounds cr
+                               WHERE cr.platform = c.platform
+                                 AND cr.user_id = c.user_id
+                                 AND cr.status = 'adopted') AS adopted_flag,
+                       e.email, e.email_normalized,
+                       (SELECT COUNT(*) FROM creator_emails ce
+                        WHERE ce.platform = c.platform AND ce.user_id = c.user_id)
+                           AS email_count,
+                       lr.id AS recipient_id,
+                       lr.campaign_id,
+                       lr.status AS recipient_status,
+                       lr.error_code,
+                       lr.error_message,
+                       lr.attempts,
+                       lr.manual_retries,
+                       lr.sent_at AS recipient_sent_at,
+                       (SELECT MAX(r.sent_at) FROM email_recipients r
+                        WHERE r.creator_platform = c.platform
+                          AND r.creator_user_id = c.user_id
+                          AND r.status = 'sent') AS last_creator_sent_at,
+                       (SELECT MAX(r.sent_at) FROM email_recipients r
+                        WHERE r.email_normalized = e.email_normalized
+                          AND r.status = 'sent') AS last_email_sent_at,
+                       EXISTS (SELECT 1 FROM email_suppressions s
+                               WHERE s.email_normalized = e.email_normalized)
+                           AS suppressed_flag
+                FROM creators c
+                LEFT JOIN users u ON u.id = c.follow_up_user_id
+                LEFT JOIN primary_emails e
+                    ON e.platform = c.platform AND e.user_id = c.user_id AND e.rn = 1
+                LEFT JOIN latest_recipients lr
+                    ON lr.creator_platform = c.platform
+                   AND lr.creator_user_id = c.user_id AND lr.rn = 1
+                WHERE {where}
+            ),
+            typed AS (
+                SELECT base.*,
+                       CASE
+                           WHEN suppressed_flag = 1 THEN 'suppressed'
+                           WHEN recipient_status = 'pending' THEN 'pending'
+                           WHEN recipient_status = 'sending' THEN 'sending'
+                           WHEN recipient_status = 'failed' THEN 'failed'
+                           WHEN recipient_status = 'sent' THEN 'sent'
+                           WHEN email IS NULL THEN 'missing_email'
+                           WHEN adopted_flag = 0 THEN 'not_adopted'
+                           WHEN recipient_status = 'skipped'
+                             AND error_code IN ('cooldown', 'creator_cooldown')
+                             AND (last_creator_sent_at >= ?
+                                  OR last_email_sent_at >= ?) THEN 'cooldown'
+                           WHEN recipient_status = 'skipped' THEN 'skipped'
+                           WHEN last_creator_sent_at >= ?
+                             OR last_email_sent_at >= ? THEN 'cooldown'
+                           ELSE 'ready'
+                       END AS status
+                FROM base
+            )
+        """.format(where=where)
+        typed_params = [
+            *params,
+            creator_cutoff,
+            email_cutoff,
+            creator_cutoff,
+            email_cutoff,
+        ]
+        counts = {
+            name: 0
+            for name in (
+                "ready",
+                "pending",
+                "sending",
+                "sent",
+                "failed",
+                "skipped",
+                "cooldown",
+                "suppressed",
+                "missing_email",
+                "not_adopted",
+            )
+        }
+        for row in self._conn.execute(
+            cte + " SELECT status, COUNT(*) AS n FROM typed GROUP BY status",
+            typed_params,
+        ).fetchall():
+            counts[str(row["status"])] = int(row["n"] or 0)
+        total = int(
+            self._conn.execute(
+                cte
+                + " SELECT COUNT(*) AS n FROM typed "
+                + "WHERE (? = '' OR status = ?)",
+                [*typed_params, status_filter, status_filter],
+            ).fetchone()["n"]
+            or 0
+        )
+        page = max(1, int(page))
+        page_size = max(1, min(200, int(page_size)))
+        rows = self._conn.execute(
+            cte
+            + """
+            SELECT * FROM typed
+            WHERE (? = '' OR status = ?)
+            ORDER BY CASE status
+                WHEN 'ready' THEN 0
+                WHEN 'pending' THEN 1
+                WHEN 'sending' THEN 2
+                WHEN 'failed' THEN 3
+                WHEN 'missing_email' THEN 4
+                WHEN 'not_adopted' THEN 5
+                WHEN 'cooldown' THEN 6
+                WHEN 'skipped' THEN 7
+                WHEN 'sent' THEN 8
+                ELSE 9 END,
+                COALESCE(fans, 0) DESC, platform ASC, user_id ASC
+            LIMIT ? OFFSET ?
+            """,
+            [
+                *typed_params,
+                status_filter,
+                status_filter,
+                page_size,
+                (page - 1) * page_size,
+            ],
+        ).fetchall()
+        items = []
+        for row in rows:
+            item = dict(row)
+            email_until = _cooldown_until(
+                item.get("last_email_sent_at"), cooldown_days
+            )
+            creator_until = _cooldown_until(
+                item.get("last_creator_sent_at"), creator_cooldown_days
+            )
+            until = max(
+                [value for value in (email_until, creator_until) if value],
+                default=None,
+            )
+            reason = ""
+            if until and email_until == until:
+                reason = "email"
+            elif until and creator_until == until:
+                reason = "creator"
+            item["cooldown_until"] = (
+                until.isoformat() if until and until > now else ""
+            )
+            item["cooldown_reason"] = reason if until and until > now else ""
+            item["last_sent_at"] = max(
+                [
+                    value
+                    for value in (
+                        item.get("last_email_sent_at"),
+                        item.get("last_creator_sent_at"),
+                    )
+                    if value
+                ],
+                default="",
+            )
+            items.append(item)
+        return {
+            "items": items,
+            "total": total,
+            "page": page,
+            "page_size": page_size,
+            "counts": counts,
+        }
+
+    def email_recipient(self, recipient_id: int) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            """
+            SELECT r.*, c.created_by, c.status AS campaign_status
+            FROM email_recipients r
+            JOIN email_campaigns c ON c.id = r.campaign_id
+            WHERE r.id = ?
+            """,
+            (int(recipient_id),),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def retry_email_recipient(self, recipient_id: int) -> int:
+        now = utc_now()
+        with self._conn:
+            row = self._conn.execute(
+                """
+                SELECT r.*, c.status AS campaign_status
+                FROM email_recipients r
+                JOIN email_campaigns c ON c.id = r.campaign_id
+                WHERE r.id = ?
+                """,
+                (int(recipient_id),),
+            ).fetchone()
+            if not row:
+                raise ValueError("收件人不存在")
+            if str(row["status"]) != "failed":
+                raise ValueError("只有失败的邮件可以重试")
+            if int(row["manual_retries"] or 0) >= 3:
+                raise ValueError("已达到人工重试上限")
+            if str(row["campaign_status"]) == "cancelled":
+                raise ValueError("已取消的任务不能重试")
+            self._conn.execute(
+                "UPDATE email_recipients SET status = 'pending', attempts = 0, "
+                "manual_retries = manual_retries + 1, claimed_at = NULL, "
+                "next_attempt_at = NULL, error_code = '', error_message = '', "
+                "updated_at = ? WHERE id = ?",
+                (now, int(recipient_id)),
+            )
+            self._conn.execute(
+                "UPDATE email_campaigns SET status = 'scheduled', paused_reason = '', "
+                "updated_at = ? WHERE id = ? AND status IN "
+                "('completed', 'paused')",
+                (now, int(row["campaign_id"])),
+            )
+        return int(row["campaign_id"])
+
+    def cancel_email_recipient(self, recipient_id: int) -> int:
+        now = utc_now()
+        with self._conn:
+            row = self._conn.execute(
+                "SELECT * FROM email_recipients WHERE id = ?",
+                (int(recipient_id),),
+            ).fetchone()
+            if not row:
+                raise ValueError("收件人不存在")
+            if str(row["status"]) != "pending":
+                raise ValueError("只有待发送的邮件可以取消")
+            self._conn.execute(
+                "UPDATE email_recipients SET status = 'skipped', claimed_at = NULL, "
+                "error_code = 'cancelled', error_message = '已手动取消', "
+                "next_attempt_at = NULL, updated_at = ? WHERE id = ?",
+                (now, int(recipient_id)),
+            )
+        self.finish_email_campaign_if_done(int(row["campaign_id"]))
+        return int(row["campaign_id"])
+
     def create_email_campaign(
         self,
         *,
@@ -8795,7 +9312,7 @@ class Database:
                     str(weekdays or "[1,2,3,4,5]"),
                     max(1, min(3600, int(interval_seconds or 60))),
                     max(0, min(600, int(jitter_seconds or 0))),
-                    max(1, min(500, int(daily_limit or 20))),
+                    max(0, min(500, int(daily_limit if daily_limit is not None else 20))),
                     1 if auto_mark_contacted else 0,
                     created_by,
                     now,
@@ -8828,8 +9345,19 @@ class Database:
                 if not creator:
                     skipped.append({"user_id": creator_user_id, "reason": "达人不存在"})
                     continue
-                if str(creator["cooperation_status"] or "") != "not_contacted":
+                if (
+                    str(creator["cooperation_status"] or "").strip()
+                    or "not_contacted"
+                ) != "not_contacted":
                     skipped.append({"user_id": creator_user_id, "reason": "合作状态不是未联系"})
+                    continue
+                adopted = self._conn.execute(
+                    "SELECT 1 FROM creator_rounds WHERE platform = ? AND user_id = ? "
+                    "AND status = 'adopted' LIMIT 1",
+                    (platform, creator_user_id),
+                ).fetchone()
+                if not adopted:
+                    skipped.append({"user_id": creator_user_id, "reason": "达人未采用"})
                     continue
                 active = self._conn.execute(
                     """
@@ -8988,7 +9516,7 @@ class Database:
                     str(weekdays or "[1,2,3,4,5]"),
                     max(1, min(3600, int(interval_seconds or 60))),
                     max(0, min(600, int(jitter_seconds or 0))),
-                    max(1, min(500, int(daily_limit or 20))),
+                    max(0, min(500, int(daily_limit if daily_limit is not None else 20))),
                     now,
                     int(campaign_id),
                 ),
@@ -9162,7 +9690,9 @@ class Database:
     ) -> bool:
         with self._conn:
             summary = self._cooperation_summary_row_locked(platform, user_id)
-            if not summary or str(summary["cooperation_status"] or "") != "not_contacted":
+            if not summary or (
+            str(summary["cooperation_status"] or "").strip() or "not_contacted"
+        ) != "not_contacted":
                 return False
             open_case = self._open_cooperation_case_locked(platform, user_id)
             if not open_case:
@@ -9259,7 +9789,8 @@ class Database:
                 return False
             cur = self._conn.execute(
                 "UPDATE email_campaigns SET status = 'completed', finished_at = ?, "
-                "updated_at = ? WHERE id = ? AND status IN ('sending', 'scheduled')",
+                "updated_at = ? WHERE id = ? "
+                "AND status IN ('sending', 'scheduled', 'paused')",
                 (now, now, int(campaign_id)),
             )
         return cur.rowcount > 0
@@ -9462,6 +9993,112 @@ class Database:
             "already_used": bool(row["used_at"]),
             "skipped_recipients": skipped_count,
         }
+
+
+
+    def get_email_template(self) -> dict[str, Any]:
+        row = self._conn.execute(
+            "SELECT * FROM email_template WHERE id = 1"
+        ).fetchone()
+        if row:
+            return dict(row)
+        with self._conn:
+            self._conn.execute("INSERT OR IGNORE INTO email_template (id) VALUES (1)")
+        row = self._conn.execute(
+            "SELECT * FROM email_template WHERE id = 1"
+        ).fetchone()
+        return dict(row) if row else {}
+
+    def update_email_template(
+        self,
+        *,
+        subject: str,
+        body: str,
+        updated_by: int | None,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        with self._conn:
+            self._conn.execute("INSERT OR IGNORE INTO email_template (id) VALUES (1)")
+            self._conn.execute(
+                "UPDATE email_template SET subject = ?, body = ?, updated_by = ?, "
+                "updated_at = ? WHERE id = 1",
+                (str(subject or "")[:200], str(body or ""), updated_by, now),
+            )
+        return self.get_email_template()
+
+    def get_email_signature(self) -> dict[str, Any]:
+        row = self._conn.execute(
+            "SELECT * FROM email_signature WHERE id = 1"
+        ).fetchone()
+        if row:
+            return dict(row)
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO email_signature (id) VALUES (1)"
+            )
+        row = self._conn.execute(
+            "SELECT * FROM email_signature WHERE id = 1"
+        ).fetchone()
+        return dict(row) if row else {}
+
+    def update_email_signature(
+        self, *, updated_by: int | None = None, **fields: Any
+    ) -> dict[str, Any]:
+        allowed = {
+            "enabled",
+            "brand_name",
+            "tagline",
+            "website",
+            "contact_email",
+            "contact_phone",
+            "address",
+            "footer_text",
+            "accent_color",
+        }
+        updates = {key: value for key, value in fields.items() if key in allowed}
+        if not updates:
+            return self.get_email_signature()
+        updates["updated_by"] = updated_by
+        updates["updated_at"] = utc_now()
+        sets = ", ".join(f"{key} = ?" for key in updates)
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO email_signature (id) VALUES (1)"
+            )
+            self._conn.execute(
+                f"UPDATE email_signature SET {sets} WHERE id = 1",
+                [*updates.values()],
+            )
+        return self.get_email_signature()
+
+    def set_email_signature_logo(
+        self,
+        *,
+        logo_path: str,
+        logo_content_type: str,
+        updated_by: int | None,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        with self._conn:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO email_signature (id) VALUES (1)"
+            )
+            self._conn.execute(
+                "UPDATE email_signature SET logo_path = ?, logo_content_type = ?, "
+                "updated_by = ?, updated_at = ? WHERE id = 1",
+                (logo_path, logo_content_type, updated_by, now),
+            )
+        return self.get_email_signature()
+
+    def clear_email_signature_logo(self, *, updated_by: int | None) -> dict[str, Any]:
+        now = utc_now()
+        with self._conn:
+            self._conn.execute(
+                "UPDATE email_signature SET logo_path = '', logo_content_type = '', "
+                "updated_by = ?, updated_at = ? WHERE id = 1",
+                (updated_by, now),
+            )
+        return self.get_email_signature()
 
     def prune_maintenance(self, audit_retention_days: int = 365) -> dict[str, int]:
         now = utc_now()

@@ -325,11 +325,11 @@ function CreatorDetailForm({
     setDescExpanded(false);
   }, [detail]);
 
-  const reviewDirty =
-    status !== (detail.status || "pending") ||
-    direction !== (detail.match_direction || "") ||
-    tags !== (detail.tags_manual || "") ||
-    remark !== (detail.remark || "");
+  const statusDirty = status !== (detail.status || "pending");
+  const directionDirty = direction !== (detail.match_direction || "");
+  const tagsDirty = tags !== (detail.tags_manual || "");
+  const remarkDirty = remark !== (detail.remark || "");
+  const reviewDirty = statusDirty || directionDirty || tagsDirty || remarkDirty;
   const dirty = reviewDirty;
 
   useEffect(() => {
@@ -348,12 +348,12 @@ function CreatorDetailForm({
         expected_status?: string;
         expected_updated_at?: string;
       } = {};
+      if (statusDirty) payload.status = status;
+      if (directionDirty) payload.match_direction = direction;
+      if (tagsDirty) payload.tags_manual = tags;
+      if (remarkDirty) payload.remark = remark;
       if (reviewDirty) {
-        payload.status = status;
-        payload.match_direction = direction;
-        payload.tags_manual = tags;
-        payload.remark = remark;
-        payload.expected_status = detail.status;
+        if (statusDirty) payload.expected_status = detail.status;
         payload.expected_updated_at = detail.updated_at || undefined;
       }
       return api.updateCreator(roundId, detail.platform, detail.user_id, payload);

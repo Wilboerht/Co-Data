@@ -54,6 +54,7 @@ class Settings:
     trusted_proxies: tuple[str, ...] = ("127.0.0.1", "localhost", "::1")
     max_request_bytes: int = 5_000_000
     attachment_max_bytes: int = 20_000_000
+    email_asset_max_bytes: int = 512_000
     attachment_allowed_types: tuple[str, ...] = (
         "image/png",
         "image/jpeg",
@@ -151,6 +152,10 @@ def load_settings(require_credentials: bool = True) -> Settings:
         ),
         attachment_max_bytes=max(
             1024, int(os.getenv("CODATA_ATTACHMENT_MAX_BYTES", "20000000"))
+        ),
+        email_asset_max_bytes=max(
+            64 * 1024,
+            int(os.getenv("CODATA_EMAIL_ASSET_MAX_BYTES", "512000")),
         ),
         attachment_allowed_types=_env_csv(
             "CODATA_ATTACHMENT_ALLOWED_TYPES",

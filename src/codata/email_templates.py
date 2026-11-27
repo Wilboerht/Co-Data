@@ -11,6 +11,9 @@ TEMPLATE_VARIABLES = (
     ("user_id", "平台用户 ID"),
     ("fans", "粉丝数"),
     ("profile_url", "主页链接"),
+    ("account_name", "发件账号名称"),
+    ("sender_name", "发件人名称"),
+    ("sender_email", "发件邮箱"),
 )
 
 

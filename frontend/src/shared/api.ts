@@ -15,6 +15,12 @@ import type {
   EmailCampaign,
   EmailCampaignDetail,
   EmailRecipient,
+  EmailOutboxItem,
+  EmailOutboxResponse,
+  EmailSignature,
+  EmailSignatureInput,
+  EmailTemplate,
+  EmailTemplateInput,
   EmailSuppression,
   EmailTarget,
   EmailWorkerStatus,
@@ -81,8 +87,10 @@ export class ApiError extends Error {
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const method = (options.method || "GET").toUpperCase();
+  const isFormData =
+    typeof FormData !== "undefined" && options.body instanceof FormData;
   const headers: Record<string, string> = {
-    "Content-Type": "application/json",
+    ...(isFormData ? {} : { "Content-Type": "application/json" }),
     ...(options.headers as Record<string, string> | undefined),
   };
   if (csrfToken && UNSAFE_METHODS.has(method)) {
@@ -636,6 +644,81 @@ export const api = {
     ),
   getEmailWorkerStatus: () =>
     request<EmailWorkerStatus>("/email/worker-status"),
+  getEmailTemplate: () =>
+    request<EmailTemplate>("/email/template"),
+  updateEmailTemplate: (payload: EmailTemplateInput) =>
+    request<EmailTemplate>("/email/template", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  previewEmailTemplate: (payload: EmailTemplateInput) =>
+    request<{ subject: string; body: string }>("/email/template/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getEmailSignature: () =>
+    request<EmailSignature>("/email/signature"),
+  updateEmailSignature: (payload: EmailSignatureInput) =>
+    request<EmailSignature>("/email/signature", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  previewEmailSignature: (payload: EmailSignatureInput) =>
+    request<{ html: string; text: string }>("/email/signature/preview", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  uploadEmailSignatureLogo: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return request<EmailSignature>("/email/signature/logo", {
+      method: "POST",
+      body: form,
+    });
+  },
+  deleteEmailSignatureLogo: () =>
+    request<EmailSignature>("/email/signature/logo", { method: "DELETE" }),
+
+  getEmailOutbox: (query: {
+    search?: string;
+    platform?: string;
+    roundId?: number | null;
+    owner?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  }) => {
+    const params = new URLSearchParams();
+    if (query.search) params.set("search", query.search);
+    if (query.platform) params.set("platform", query.platform);
+    if (query.roundId) params.set("round_id", String(query.roundId));
+    if (query.owner && query.owner !== "all") params.set("owner", query.owner);
+    if (query.status) params.set("status", query.status);
+    params.set("page", String(query.page ?? 1));
+    params.set("page_size", String(query.pageSize ?? 50));
+    return request<EmailOutboxResponse>(`/email/outbox?${params.toString()}`);
+  },
+  sendEmailOutbox: (payload: {
+    account_id: number;
+    recipients: {
+      platform: string;
+      user_id: string;
+      email: string;
+      nickname?: string;
+    }[];
+  }) =>
+    request<{ queued: number; skipped: { user_id: string; reason: string }[]; account_id: number }>(
+      "/email/outbox/send",
+      { method: "POST", body: JSON.stringify(payload) },
+    ),
+  retryEmailOutbox: (recipientId: number) =>
+    request<{ ok: boolean }>(`/email/outbox/${recipientId}/retry`, {
+      method: "POST",
+    }),
+  cancelEmailOutbox: (recipientId: number) =>
+    request<{ ok: boolean }>(`/email/outbox/${recipientId}/cancel`, {
+      method: "POST",
+    }),
   getCreatorEmails: (platform: string, userId: string) =>
     request<{ items: CreatorEmail[] }>(
       `/creators/${encodeURIComponent(platform)}/${encodeURIComponent(userId)}/emails`,

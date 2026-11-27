@@ -22,6 +22,9 @@ class EmailAccountDbTests(unittest.TestCase):
             {"platform": "xhs", "user_id": "u-email", "nickname": "达人"}
         )
         self.db.add_creator_round(self.round_id, "xhs", "u-email")
+        self.db.update_review(
+            self.round_id, "xhs", "u-email", status="adopted"
+        )
         self.db.update_review(self.round_id, "xhs", "u-email", status="adopted")
 
     def tearDown(self) -> None:
@@ -93,6 +96,8 @@ class EmailAccountDbTests(unittest.TestCase):
         row = self.db.get_email_account(personal)
         self.assertEqual(row["label"], "新名称")
         self.assertEqual(row["daily_limit"], 50)
+        self.db.update_email_account(personal, daily_limit=0)
+        self.assertEqual(self.db.get_email_account(personal)["daily_limit"], 0)
         self.db.mark_email_account_test(personal, "认证失败")
         self.assertEqual(self.db.get_email_account(personal)["last_test_error"], "认证失败")
         self.db.delete_email_account(personal)
@@ -165,6 +170,77 @@ class EmailAccountDbTests(unittest.TestCase):
         self.assertTrue(item["cooldown_until"])
         self.assertEqual(item["cooldown_reason"], "creator")
         self.assertEqual(item["last_email_sent_at"], stamp)
+
+    def test_outbox_includes_not_adopted_with_reason(self) -> None:
+        self.db.add_creator_email(
+            "xhs", "u-email", "email@example.com", is_primary=True
+        )
+        self.db.upsert_creator_basic(
+            {"platform": "xhs", "user_id": "u-pending", "nickname": "未采用"}
+        )
+        self.db.add_creator_round(self.round_id, "xhs", "u-pending")
+        self.db.add_creator_email(
+            "xhs", "u-pending", "pending@example.com", is_primary=True
+        )
+        result = self.db.email_outbox(platform="xhs")
+        self.assertEqual(result["total"], 2)
+        self.assertEqual(result["counts"]["ready"], 1)
+        self.assertEqual(result["counts"]["not_adopted"], 1)
+        statuses = {item["user_id"]: item["status"] for item in result["items"]}
+        self.assertEqual(statuses["u-email"], "ready")
+        self.assertEqual(statuses["u-pending"], "not_adopted")
+        filtered = self.db.email_outbox(platform="xhs", status="not_adopted")
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(filtered["items"][0]["user_id"], "u-pending")
+
+    def test_outbox_status_and_recipient_actions(self) -> None:
+        self.db.update_review(
+            self.round_id, "xhs", "u-email", status="adopted"
+        )
+        self.db.add_creator_email(
+            "xhs", "u-email", "cool@example.com", is_primary=True
+        )
+        account_id = self._account()
+        ready = self.db.email_outbox(
+            platform="xhs", cooldown_days=30, creator_cooldown_days=90
+        )
+        self.assertEqual(ready["total"], 1)
+        self.assertEqual(ready["items"][0]["status"], "ready")
+        self.assertEqual(ready["counts"]["ready"], 1)
+
+        campaign = self._campaign(account_id=account_id, schedule=True)
+        pending = self.db.email_outbox(platform="xhs", status="pending")
+        self.assertEqual(pending["total"], 1)
+        recipient_id = pending["items"][0]["recipient_id"]
+        self.assertIsNotNone(recipient_id)
+        self.db.cancel_email_recipient(int(recipient_id))
+        cancelled = self.db.email_outbox(platform="xhs", status="skipped")
+        self.assertEqual(cancelled["total"], 1)
+        self.assertEqual(cancelled["items"][0]["error_code"], "cancelled")
+
+        second = self._campaign(account_id=account_id, schedule=True)
+        recipient = self.db._conn.execute(
+            "SELECT id FROM email_recipients WHERE campaign_id = ?",
+            (second["campaign_id"],),
+        ).fetchone()
+        self.db._conn.execute(
+            "UPDATE email_recipients SET status = 'failed', "
+            "error_code = 'permanent', error_message = '拒绝', updated_at = ? "
+            "WHERE id = ?",
+            (datetime.now(timezone.utc).isoformat(), int(recipient["id"])),
+        )
+        self.db._conn.commit()
+        failed = self.db.email_outbox(platform="xhs", status="failed")
+        self.assertEqual(failed["total"], 1)
+        self.assertEqual(
+            self.db.retry_email_recipient(int(recipient["id"])),
+            second["campaign_id"],
+        )
+        retried = self.db.email_outbox(platform="xhs", status="pending")
+        self.assertEqual(retried["total"], 1)
+        self.assertEqual(
+            self.db.cancel_email_recipient(int(recipient["id"])), second["campaign_id"]
+        )
 
     def test_user_permission_column(self) -> None:
         user_id = self.db.create_user("sender", "hash", can_send_email=True)

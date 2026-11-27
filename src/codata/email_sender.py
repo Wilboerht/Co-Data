@@ -193,6 +193,7 @@ def send_plain_email(
     to: str,
     subject: str,
     body: str,
+    html_body: str | None = None,
     message_id: str | None = None,
     headers: dict[str, str] | None = None,
     timeout: int = 20,
@@ -219,6 +220,8 @@ def send_plain_email(
         if cleaned_name and cleaned_value:
             message[cleaned_name] = cleaned_value
     message.set_content(body)
+    if html_body:
+        message.add_alternative(html_body, subtype="html")
     server = _open_server(account, timeout=timeout)
     try:
         _login(server, account, password)

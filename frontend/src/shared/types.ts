@@ -445,6 +445,14 @@ export interface EmailAccount {
   username: string;
   daily_limit: number;
   min_interval_seconds: number;
+  template_subject: string;
+  template_body: string;
+  timezone: string;
+  window_start: string;
+  window_end: string;
+  weekdays: number[];
+  jitter_seconds: number;
+  auto_mark_contacted: boolean;
   paused_campaigns: number;
   enabled: boolean;
   has_password: boolean;
@@ -470,6 +478,14 @@ export interface EmailAccountInput {
   password?: string;
   daily_limit?: number;
   min_interval_seconds?: number;
+  template_subject?: string;
+  template_body?: string;
+  timezone?: string;
+  window_start?: string;
+  window_end?: string;
+  weekdays?: number[];
+  jitter_seconds?: number;
+  auto_mark_contacted?: boolean;
   enabled?: boolean;
 }
 
@@ -564,6 +580,90 @@ export interface EmailCampaignDetail {
   total: number;
   page: number;
   page_size: number;
+}
+
+export interface EmailOutboxItem {
+  platform: string;
+  user_id: string;
+  nickname: string;
+  avatar: string;
+  fans: number | null;
+  profile_url: string;
+  follow_up_user_id: number | null;
+  owner_username: string;
+  cooperation_status: string;
+  email: string | null;
+  email_normalized: string | null;
+  email_count: number;
+  recipient_id: number | null;
+  campaign_id: number | null;
+  recipient_status: string | null;
+  status:
+    | "ready"
+    | "pending"
+    | "sending"
+    | "sent"
+    | "failed"
+    | "skipped"
+    | "cooldown"
+    | "suppressed"
+    | "missing_email"
+    | "not_adopted";
+  error_code: string;
+  error_message: string;
+  attempts: number;
+  manual_retries: number;
+  last_sent_at: string;
+  cooldown_until: string;
+  cooldown_reason: string;
+}
+
+export interface EmailOutboxResponse {
+  items: EmailOutboxItem[];
+  total: number;
+  page: number;
+  page_size: number;
+  counts: Record<string, number>;
+}
+
+export interface EmailTemplate {
+  subject: string;
+  body: string;
+  updated_at: string;
+  can_manage: boolean;
+}
+
+export interface EmailTemplateInput {
+  subject: string;
+  body: string;
+}
+
+export interface EmailSignature {
+  enabled: boolean;
+  brand_name: string;
+  tagline: string;
+  website: string;
+  contact_email: string;
+  contact_phone: string;
+  address: string;
+  footer_text: string;
+  accent_color: string;
+  logo_url: string;
+  logo_content_type: string;
+  updated_at: string;
+  can_manage: boolean;
+}
+
+export interface EmailSignatureInput {
+  enabled: boolean;
+  brand_name: string;
+  tagline: string;
+  website: string;
+  contact_email: string;
+  contact_phone: string;
+  address: string;
+  footer_text: string;
+  accent_color: string;
 }
 
 export interface EmailWorkerStatus {

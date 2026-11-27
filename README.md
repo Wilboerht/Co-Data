@@ -17,7 +17,7 @@ Pipeline:
 - **Cost tracking** — per-request price config, token/USD conversion, live job costs, and API call audit.
 - **Admin panel** — user management, credential rotation, keyword library, and system settings.
 - **Safety** — per-provider host allowlists, redirect protection, export formula-injection escaping; secrets live only in `.env` / `CODATA_ENV_FILE`, never in code or the database.
-- **Automatic email outreach** — personal or shared SMTP accounts with encrypted passwords, an adopted-but-not-contacted target pool, atomic create-and-schedule transactions, plain-text campaigns with ISO weekdays, time windows, intervals, jitter and daily caps, active-campaign dedupe plus email/creator cooldowns, stable Message-IDs and no automatic retry for unknown delivery outcomes, pause/resume/manual retry, auto-mark contacted, worker health and rotating logs, secure one-click unsubscribe links + `List-Unsubscribe` headers, and an admin-managed suppression list.
+- **Automatic email outreach** — a flat creator outbox with per-row send/retry/cancel statuses, personal or shared SMTP accounts with encrypted passwords, a company-wide email template and account-level send policies (time windows, intervals, jitter, daily caps), email/creator cooldowns, auto-mark contacted, worker health status, a company-wide HTML signature with uploaded logo, opaque-token one-click unsubscribe links + `List-Unsubscribe` headers, and an admin-managed suppression list.
 
 ## Tech Stack
 

@@ -29,6 +29,9 @@ class BackupRestoreTests(unittest.TestCase):
         attachments = self.data / "cooperation_attachments" / "1"
         attachments.mkdir(parents=True)
         (attachments / "quote.txt").write_text("evidence", encoding="utf-8")
+        assets = self.data / "email_assets"
+        assets.mkdir()
+        (assets / ("a" * 32 + ".png")).write_bytes(b"logo")
 
     def tearDown(self) -> None:
         self.db.close()
@@ -54,11 +57,15 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertTrue(
             (target / "cooperation_attachments" / "1" / "quote.txt").is_file()
         )
+        self.assertTrue(
+            (target / "email_assets" / ("a" * 32 + ".png")).is_file()
+        )
 
     def test_restore_overwrites_database_env_and_attachments(self) -> None:
         target = self._create_backup()
         self.db.delete_round(self.round_id, force=True)
         (self.data / "cooperation_attachments" / "1" / "quote.txt").unlink()
+        (self.data / "email_assets" / ("a" * 32 + ".png")).unlink()
         (self.root / ".env").write_text("A=2\n", encoding="utf-8")
         self.runtime_env.write_text("TOKEN=changed\n", encoding="utf-8")
         self.db.close()
@@ -78,6 +85,9 @@ class BackupRestoreTests(unittest.TestCase):
         )
         self.assertTrue(
             (self.data / "cooperation_attachments" / "1" / "quote.txt").is_file()
+        )
+        self.assertTrue(
+            (self.data / "email_assets" / ("a" * 32 + ".png")).is_file()
         )
         self.assertTrue(
             list(self.data.glob("codata.sqlite.bak-restore-before-*"))

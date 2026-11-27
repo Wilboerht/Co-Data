@@ -342,8 +342,8 @@ export function UsersPage() {
                             setConfirm({
                               title: item.can_send_email ? "关闭自动发件？" : "允许自动发件？",
                               description: item.can_send_email
-                                ? `${item.username} 将不能配置发件账号或创建发件任务，已有发送记录保留。`
-                                : `${item.username} 将可以配置发件账号、维护达人邮箱并创建发件任务。`,
+                                ? `${item.username} 将不能配置发件账号或使用发件列表，已有发送记录保留。`
+                                : `${item.username} 将可以配置发件账号、维护达人邮箱并使用发件列表。`,
                               variant: item.can_send_email ? "destructive" : "default",
                               action: () =>
                                 updateMutation.mutate({
@@ -572,7 +572,7 @@ export function UsersPage() {
                   <p className="text-xs text-muted-foreground">
                     {role === "admin"
                       ? "管理员默认可以使用自动发件。"
-                      : "成员开启后才能配置邮箱并创建发件任务。"}
+                      : "成员开启后才能配置邮箱并使用发件列表。"}
                   </p>
                 </div>
                 <Switch

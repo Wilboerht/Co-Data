@@ -17,6 +17,7 @@ from .config import Settings
 from .db import Database, utc_now
 from .email_crypto import EmailKeyError, decrypt_secret, key_fingerprint
 from .email_sender import EmailSendError, send_plain_email
+from .email_signature import compose_email_bodies
 from .email_templates import creator_context, render_template
 
 TICK_SECONDS = 5
@@ -166,11 +167,18 @@ def _campaign_ready(
         return False, "不在发送时段"
     local_today = now.astimezone(tz).date().isoformat()
     utc_today = now.astimezone(timezone.utc).date().isoformat()
-    daily_limit = int(campaign.get("daily_limit") or 20)
-    if _count_sent_today(db, int(campaign["id"]), local_today) >= daily_limit:
-        return False, "已达到任务每日上限"
-    account_limit = int(campaign.get("account_daily_limit") or 20)
+    raw_daily_limit = campaign.get("daily_limit")
+    daily_limit = 20 if raw_daily_limit is None else max(0, int(raw_daily_limit))
     if (
+        daily_limit > 0
+        and _count_sent_today(db, int(campaign["id"]), local_today) >= daily_limit
+    ):
+        return False, "已达到任务每日上限"
+    raw_account_limit = campaign.get("account_daily_limit")
+    account_limit = (
+        20 if raw_account_limit is None else max(0, int(raw_account_limit))
+    )
+    if account_limit > 0 and (
         _count_account_sent_today(db, int(campaign["account_id"]), utc_today)
         >= account_limit
     ):
@@ -352,6 +360,7 @@ def _send_one(
     sender: Callable[..., str],
     *,
     public_url: str = "",
+    signature: dict[str, Any] | None = None,
 ) -> str:
     now_iso = now.isoformat()
     account = {
@@ -384,9 +393,23 @@ def _send_one(
             "nickname": creator.get("nickname") or recipient["creator_nickname"],
         }
     )
+    context.update(
+        {
+            "account_name": (
+                campaign.get("account_label")
+                or campaign.get("from_name")
+                or campaign.get("from_email")
+                or ""
+            ),
+            "sender_name": campaign.get("from_name") or "",
+            "sender_email": campaign.get("from_email") or "",
+        }
+    )
     subject = render_template(str(campaign.get("subject") or ""), context)
     body = render_template(str(campaign.get("body") or ""), context)
     headers: dict[str, str] = {}
+    unsubscribe_url = ""
+    contact = str(campaign.get("reply_to") or campaign.get("from_email") or "")
     if public_url:
         token = db.create_email_unsubscribe_token(
             email=str(recipient["email"]),
@@ -398,27 +421,23 @@ def _send_one(
         unsubscribe_url = (
             f"{public_url.rstrip('/')}/api/email/unsubscribe?token={token}"
         )
-        body = (
-            body.rstrip()
-            + "\n\n---\n如不希望再收到此类邮件，请点击退订："
-            + unsubscribe_url
-        )
         headers["List-Unsubscribe"] = f"<{unsubscribe_url}>"
         headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-    else:
-        contact = str(campaign.get("reply_to") or campaign.get("from_email") or "")
-        body = (
-            body.rstrip()
-            + "\n\n---\n如不希望再收到此类邮件，请回复本邮件退订"
-            + (f"（{contact}）" if contact else "")
-            + "。"
-        )
+    text_body, html_body = compose_email_bodies(
+        body=body,
+        signature=signature,
+        public_url=public_url,
+        unsubscribe_url=unsubscribe_url,
+        contact=contact,
+    )
     send_kwargs: dict[str, Any] = {
         "to": str(recipient["email"]),
         "subject": subject,
-        "body": body,
+        "body": text_body,
         "message_id": message_id,
     }
+    if html_body:
+        send_kwargs["html_body"] = html_body
     if headers:
         send_kwargs["headers"] = headers
     sender(account, password, **send_kwargs)
@@ -569,12 +588,14 @@ def run_once(
         "skipped": 0,
     }
     stats["recovered"] = _recover_stuck(db, now)
+    signature = db.get_email_signature()
     campaigns = db._conn.execute(
         """
         SELECT c.*, a.id AS account_id, a.host, a.port, a.security, a.username,
                a.password_encrypted, a.key_fingerprint, a.from_name, a.from_email,
                a.reply_to, a.daily_limit AS account_daily_limit,
                a.min_interval_seconds AS account_min_interval,
+               a.label AS account_label,
                a.enabled AS account_enabled, a.auth_error AS account_auth_error,
                u.role AS creator_role, u.can_send_email AS creator_can_send_email,
                u.disabled AS creator_disabled
@@ -638,7 +659,11 @@ def run_once(
         )
         if (
             not creator_row
-            or str(creator_row.get("cooperation_status") or "") != "not_contacted"
+            or (
+                str(creator_row.get("cooperation_status") or "").strip()
+                or "not_contacted"
+            )
+            != "not_contacted"
         ):
             _update_recipient(
                 db,
@@ -647,6 +672,27 @@ def run_once(
                 claimed_at=None,
                 error_code="status_changed",
                 error_message="达人合作状态已变化，不再发送",
+                next_attempt_at=None,
+            )
+            db.finish_email_campaign_if_done(int(campaign["id"]))
+            stats["skipped"] += 1
+            continue
+        adopted = db._conn.execute(
+            "SELECT 1 FROM creator_rounds WHERE platform = ? AND user_id = ? "
+            "AND status = 'adopted' LIMIT 1",
+            (
+                str(recipient["creator_platform"]),
+                str(recipient["creator_user_id"]),
+            ),
+        ).fetchone()
+        if not adopted:
+            _update_recipient(
+                db,
+                int(recipient["id"]),
+                status="skipped",
+                claimed_at=None,
+                error_code="not_adopted",
+                error_message="达人未采用，不再发送",
                 next_attempt_at=None,
             )
             db.finish_email_campaign_if_done(int(campaign["id"]))
@@ -730,6 +776,7 @@ def run_once(
                 now,
                 sender,
                 public_url=public_url,
+                signature=signature,
             )
             stats["sent"] += 1
             sent_total += 1

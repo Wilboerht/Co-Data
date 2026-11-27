@@ -151,6 +151,25 @@ class EmailSenderTests(unittest.TestCase):
             "<https://example.com/unsubscribe>",
         )
 
+    def test_html_alternative_is_added(self) -> None:
+        fake = FakeSMTP()
+        with patch("codata.email_sender._validate_host", return_value="smtp.example.com"):
+            with patch("codata.email_sender.smtplib.SMTP", return_value=fake):
+                send_plain_email(
+                    ACCOUNT,
+                    "password",
+                    to="to@example.com",
+                    subject="Subject",
+                    body="Plain",
+                    html_body="<p>HTML</p>",
+                )
+        message = fake.messages[0]
+        self.assertTrue(message.is_multipart())
+        self.assertEqual(
+            [part.get_content_type() for part in message.iter_parts()],
+            ["text/plain", "text/html"],
+        )
+
     def test_network_failure_during_send_is_unknown(self) -> None:
         fake = FakeSMTP()
         with patch.object(fake, "send_message", side_effect=OSError("connection lost")):
