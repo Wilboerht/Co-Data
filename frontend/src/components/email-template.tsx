@@ -1,11 +1,23 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, LoaderCircle, Pencil } from "lucide-react";
+import {
+  Eye,
+  LoaderCircle,
+  Pencil,
+  Plus,
+  Star,
+  Trash2,
+} from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/shared/api";
+import { useAuth } from "@/shared/auth-context";
 import { fmtDateTime } from "@/shared/format";
-import type { EmailTemplateInput } from "@/shared/types";
-import { Section } from "@/components/page";
+import type {
+  EmailTemplateRecord,
+  EmailTemplateRecordInput,
+} from "@/shared/types";
+import { EmptyState, ErrorState, Section } from "@/components/page";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,187 +28,404 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 
-const EMPTY_TEMPLATE: EmailTemplateInput = { subject: "", body: "" };
+const EMPTY_TEMPLATE: EmailTemplateRecordInput = {
+  name: "",
+  subject: "",
+  body: "",
+  scope: "personal",
+  is_default: false,
+};
 
-export function EmailTemplateDialog({
-  open,
-  onOpenChange,
+export function EmailTemplatesPanel() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
+  const queryClient = useQueryClient();
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editing, setEditing] = useState<EmailTemplateRecord | null>(null);
+
+  const query = useQuery({
+    queryKey: ["email-templates"],
+    queryFn: api.listEmailTemplates,
+  });
+  const deleteMutation = useMutation({
+    mutationFn: api.deleteEmailTemplateRecord,
+    onSuccess: async () => {
+      toast.success("模板已删除");
+      await queryClient.invalidateQueries({ queryKey: ["email-templates"] });
+      await queryClient.invalidateQueries({ queryKey: ["email-template"] });
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "删除模板失败"),
+  });
+  const defaultMutation = useMutation({
+    mutationFn: api.setDefaultEmailTemplateRecord,
+    onSuccess: async () => {
+      toast.success("已设为默认模板");
+      await queryClient.invalidateQueries({ queryKey: ["email-templates"] });
+      await queryClient.invalidateQueries({ queryKey: ["email-template"] });
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "设置默认失败"),
+  });
+
+  const items = query.data?.items ?? [];
+  const openCreate = () => {
+    setEditing(null);
+    setEditorOpen(true);
+  };
+  const openEdit = (item: EmailTemplateRecord) => {
+    setEditing(item);
+    setEditorOpen(true);
+  };
+
+  return (
+    <>
+      <Section
+        title="邮件模板"
+        description="共享模板由管理员维护；每个人也可以创建自己的个人模板，并在发件时选择。"
+        actions={
+          <Button size="sm" onClick={openCreate}>
+            <Plus /> 新建模板
+          </Button>
+        }
+        contentClassName="px-0"
+      >
+        {query.isLoading ? (
+          <div className="space-y-2 p-4">
+            {Array.from({ length: 4 }).map((_, index) => (
+              <Skeleton key={index} className="h-10 w-full" />
+            ))}
+          </div>
+        ) : query.error ? (
+          <div className="p-4">
+            <ErrorState
+              message={
+                query.error instanceof Error
+                  ? query.error.message
+                  : "加载模板失败"
+              }
+            />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="p-4">
+            <EmptyState
+              title="还没有邮件模板"
+              description="先创建一个模板，发件时即可选择。"
+              actions={
+                <Button size="sm" onClick={openCreate}>
+                  新建模板
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>名称</TableHead>
+                <TableHead>范围</TableHead>
+                <TableHead>默认</TableHead>
+                <TableHead>最近更新</TableHead>
+                <TableHead className="text-right">操作</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items.map((item) => (
+                <TableRow key={item.id}>
+                  <TableCell>
+                    <div className="font-medium">{item.name}</div>
+                    <div className="truncate text-xs text-muted-foreground">
+                      {item.subject}
+                    </div>
+                  </TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className="font-normal">
+                      {item.scope === "shared" ? "共享" : "个人"}
+                    </Badge>
+                  </TableCell>
+                  <TableCell>
+                    {item.is_default ? (
+                      <Badge
+                        variant="outline"
+                        className="border-emerald-200 bg-emerald-50 font-normal text-emerald-700"
+                      >
+                        默认
+                      </Badge>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    {fmtDateTime(item.updated_at)}
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <div className="flex justify-end gap-1">
+                      {item.can_manage && !item.is_default ? (
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label="设为默认模板"
+                          onClick={() => defaultMutation.mutate(item.id)}
+                          disabled={defaultMutation.isPending}
+                        >
+                          <Star />
+                        </Button>
+                      ) : null}
+                      {item.can_manage ? (
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label="编辑模板"
+                          onClick={() => openEdit(item)}
+                        >
+                          <Pencil />
+                        </Button>
+                      ) : null}
+                      {item.can_manage && !item.is_default ? (
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label="删除模板"
+                          onClick={() => {
+                            if (confirm(`删除模板「${item.name}」？`)) {
+                              deleteMutation.mutate(item.id);
+                            }
+                          }}
+                          disabled={deleteMutation.isPending}
+                        >
+                          <Trash2 />
+                        </Button>
+                      ) : null}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </Section>
+
+      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+        <DialogContent className="grid max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl">
+          <DialogHeader className="space-y-1.5 border-b px-5 pt-5 pr-12 pb-3">
+            <DialogTitle>{editing ? "编辑邮件模板" : "新建邮件模板"}</DialogTitle>
+            <DialogDescription>
+              正文使用纯文本和变量；空行会生成段落。公司签名与退订说明会自动追加。
+            </DialogDescription>
+          </DialogHeader>
+          {editorOpen ? (
+            <TemplateEditor
+              initial={editing}
+              isAdmin={isAdmin}
+              onClose={() => setEditorOpen(false)}
+            />
+          ) : null}
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function TemplateEditor({
+  initial,
+  isAdmin,
+  onClose,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  initial: EmailTemplateRecord | null;
+  isAdmin: boolean;
+  onClose: () => void;
 }) {
   const queryClient = useQueryClient();
-  const query = useQuery({
-    queryKey: ["email-template"],
-    queryFn: api.getEmailTemplate,
-    enabled: open,
-  });
-  const [form, setForm] = useState<EmailTemplateInput>(EMPTY_TEMPLATE);
+  const [form, setForm] = useState<EmailTemplateRecordInput>(() =>
+    initial
+      ? {
+          name: initial.name,
+          subject: initial.subject,
+          body: initial.body,
+          scope: initial.scope,
+          is_default: initial.is_default,
+        }
+      : {
+          ...EMPTY_TEMPLATE,
+          scope: isAdmin ? "shared" : "personal",
+        },
+  );
   const [preview, setPreview] = useState<{ subject: string; body: string } | null>(
     null,
   );
 
   useEffect(() => {
-    if (!open || !query.data) return;
-    setForm({ subject: query.data.subject, body: query.data.body });
     setPreview(null);
-  }, [open, query.data, query.data?.updated_at]);
+  }, [form.subject, form.body]);
 
   const saveMutation = useMutation({
-    mutationFn: () => api.updateEmailTemplate(form),
+    mutationFn: () =>
+      initial
+        ? api.updateEmailTemplateRecord(initial.id, {
+            name: form.name,
+            subject: form.subject,
+            body: form.body,
+          })
+        : api.createEmailTemplateRecord(form),
     onSuccess: async () => {
-      toast.success("邮件模板已保存");
+      toast.success(initial ? "模板已保存" : "模板已创建");
+      await queryClient.invalidateQueries({ queryKey: ["email-templates"] });
       await queryClient.invalidateQueries({ queryKey: ["email-template"] });
-      onOpenChange(false);
+      onClose();
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "保存模板失败"),
   });
   const previewMutation = useMutation({
-    mutationFn: () => api.previewEmailTemplate(form),
+    mutationFn: () =>
+      api.previewEmailTemplate({ subject: form.subject, body: form.body }),
     onSuccess: setPreview,
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "生成预览失败"),
   });
 
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="grid max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl">
-        <DialogHeader className="space-y-1.5 border-b px-5 pt-5 pr-12 pb-3">
-          <DialogTitle>全局邮件模板</DialogTitle>
-          <DialogDescription>
-            管理员维护；所有发件账号创建新发送时都会使用此模板。正文仍按纯文本编辑。
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="min-h-0 overflow-y-auto px-5 py-4">
-          <div className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="template-subject">主题</Label>
-              <Input
-                id="template-subject"
-                value={form.subject}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, subject: event.target.value }))
-                }
-                placeholder="合作邀请｜{{nickname}}"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="template-body">正文（纯文本）</Label>
-              <Textarea
-                id="template-body"
-                rows={10}
-                value={form.body}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, body: event.target.value }))
-                }
-                placeholder="你好 {{nickname}}，我们关注到你在{{platform}}的内容……"
-              />
-              <p className="text-xs text-muted-foreground">
-                支持 {"{{nickname}}"}、{"{{platform}}"}、{"{{user_id}}"}、{"{{fans}}"}、{"{{profile_url}}"}、{"{{account_name}}"}、{"{{sender_name}}"}、{"{{sender_email}}"}；用空行分段，未知变量会保存失败。
-              </p>
-            </div>
-
-            {preview ? (
-              <div className="space-y-2 border-t pt-4">
-                <div className="text-sm font-medium">预览</div>
-                <div className="rounded-lg border bg-muted/30 p-3">
-                  <div className="text-sm font-medium">{preview.subject}</div>
-                  <div className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
-                    {preview.body}
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </div>
-        </div>
-
-        <div className="flex flex-col-reverse gap-2 border-t bg-muted/40 px-5 py-3 sm:flex-row sm:items-center sm:justify-end">
-          <p className="mr-auto hidden text-xs text-muted-foreground sm:block">
-            模板保存后只影响新发送，已排队的邮件保持原内容。
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => previewMutation.mutate()}
-            disabled={previewMutation.isPending || !form.subject || !form.body}
-          >
-            {previewMutation.isPending ? (
-              <LoaderCircle className="animate-spin" />
-            ) : (
-              <Eye />
-            )}
-            预览
-          </Button>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-            取消
-          </Button>
-          <Button
-            type="button"
-            onClick={() => saveMutation.mutate()}
-            disabled={saveMutation.isPending || !form.subject.trim() || !form.body.trim()}
-          >
-            {saveMutation.isPending ? (
-              <LoaderCircle className="animate-spin" />
-            ) : null}
-            保存
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-export function EmailTemplateSection() {
-  const [open, setOpen] = useState(false);
-  const query = useQuery({
-    queryKey: ["email-template"],
-    queryFn: api.getEmailTemplate,
-  });
+  const patch = (value: Partial<EmailTemplateRecordInput>) =>
+    setForm((current) => ({ ...current, ...value }));
 
   return (
     <>
-      <Section
-        title="全局邮件模板"
-        description="全公司共用一套主题和正文，所有发件账号新建发送时自动使用。"
-        actions={
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setOpen(true)}
-            disabled={!query.data}
-          >
-            <Pencil /> 编辑模板
-          </Button>
-        }
-      >
-        {query.isLoading ? (
-          <Skeleton className="h-16 w-full" />
-        ) : query.error ? (
-          <p className="text-sm text-destructive">
-            {query.error instanceof Error ? query.error.message : "加载模板失败"}
-          </p>
-        ) : query.data ? (
-          <div className="min-w-0">
-            <div className="font-medium">
-              {query.data.subject || "未设置主题"}
+      <div className="min-h-0 overflow-y-auto px-5 py-4">
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="template-name">模板名称</Label>
+              <Input
+                id="template-name"
+                value={form.name}
+                onChange={(event) => patch({ name: event.target.value })}
+                placeholder="例如：首轮外联"
+              />
             </div>
-            <div className="mt-1 line-clamp-2 whitespace-pre-wrap text-sm text-muted-foreground">
-              {query.data.body || "未设置正文"}
-            </div>
-            {query.data.updated_at ? (
-              <div className="mt-2 text-xs text-muted-foreground">
-                最近更新 {fmtDateTime(query.data.updated_at)}
+            {isAdmin ? (
+              <div className="space-y-2">
+                <Label htmlFor="template-scope">模板范围</Label>
+                <Select
+                  value={form.scope}
+                  onValueChange={(value) =>
+                    patch({ scope: value as "shared" | "personal" })
+                  }
+                  disabled={Boolean(initial)}
+                >
+                  <SelectTrigger id="template-scope" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="shared">共享（全公司可用）</SelectItem>
+                    <SelectItem value="personal">个人</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
             ) : null}
           </div>
-        ) : null}
-      </Section>
-      <EmailTemplateDialog open={open} onOpenChange={setOpen} />
+
+          <div className="space-y-2">
+            <Label htmlFor="template-subject">主题</Label>
+            <Input
+              id="template-subject"
+              value={form.subject}
+              onChange={(event) => patch({ subject: event.target.value })}
+              placeholder="合作邀请｜{{nickname}}"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="template-body">正文（纯文本）</Label>
+            <Textarea
+              id="template-body"
+              rows={10}
+              value={form.body}
+              onChange={(event) => patch({ body: event.target.value })}
+              placeholder="Hi {{nickname}}，&#10;&#10;我是{{account_name}}的{{sender_title}} {{sender_name}}……"
+            />
+            <p className="text-xs text-muted-foreground">
+              支持 {"{{nickname}}"}、{"{{platform}}"}、{"{{user_id}}"}、{"{{fans}}"}、{"{{profile_url}}"}、{"{{account_name}}"}、{"{{sender_name}}"}、{"{{sender_email}}"}、{"{{sender_title}}"}、{"{{sender_wechat}}"}；用空行分段。
+            </p>
+          </div>
+
+          {!initial ? (
+            <div className="flex items-center justify-between gap-3 rounded-lg border px-3 py-2">
+              <div>
+                <Label htmlFor="template-default">设为我的默认模板</Label>
+                <p className="text-xs text-muted-foreground">
+                  下次发件时默认选中；共享模板默认由管理员设置。
+                </p>
+              </div>
+              <Switch
+                id="template-default"
+                checked={form.is_default}
+                onCheckedChange={(checked) => patch({ is_default: checked })}
+              />
+            </div>
+          ) : null}
+
+          {preview ? (
+            <div className="space-y-2 border-t pt-4">
+              <div className="text-sm font-medium">预览</div>
+              <div className="rounded-lg border bg-muted/30 p-3">
+                <div className="text-sm font-medium">{preview.subject}</div>
+                <div className="mt-2 whitespace-pre-wrap text-sm text-muted-foreground">
+                  {preview.body}
+                </div>
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex flex-col-reverse gap-2 border-t bg-muted/40 px-5 py-3 sm:flex-row sm:items-center sm:justify-end">
+        <p className="mr-auto hidden text-xs text-muted-foreground sm:block">
+          保存后仅影响新发送，已排队邮件保留原模板快照。
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => previewMutation.mutate()}
+          disabled={previewMutation.isPending || !form.subject || !form.body}
+        >
+          {previewMutation.isPending ? (
+            <LoaderCircle className="animate-spin" />
+          ) : (
+            <Eye />
+          )}
+          预览
+        </Button>
+        <Button type="button" variant="outline" onClick={onClose}>
+          取消
+        </Button>
+        <Button
+          type="button"
+          onClick={() => saveMutation.mutate()}
+          disabled={saveMutation.isPending || !form.name.trim() || !form.subject.trim() || !form.body.trim()}
+        >
+          {saveMutation.isPending ? (
+            <LoaderCircle className="animate-spin" />
+          ) : null}
+          保存
+        </Button>
+      </div>
     </>
   );
 }

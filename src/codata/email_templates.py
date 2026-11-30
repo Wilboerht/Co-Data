@@ -14,6 +14,8 @@ TEMPLATE_VARIABLES = (
     ("account_name", "发件账号名称"),
     ("sender_name", "发件人名称"),
     ("sender_email", "发件邮箱"),
+    ("sender_title", "发件人职位"),
+    ("sender_wechat", "发件人微信"),
 )
 
 

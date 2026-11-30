@@ -5,6 +5,7 @@ import hashlib
 import io
 import hmac
 import json
+import logging
 import mimetypes
 import sqlite3
 import os
@@ -126,6 +127,7 @@ settings = load_settings(require_credentials=False)
 ENV_PATH = runtime_env_path()
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 settings_update_lock = threading.Lock()
+maintenance_logger = logging.getLogger("codata.maintenance")
 
 
 def serialized_settings_update(fn):
@@ -317,7 +319,7 @@ def _maintenance_loop() -> None:
         try:
             _run_maintenance()
         except Exception:
-            pass
+            maintenance_logger.exception("daily maintenance failed")
 
 
 @app.on_event("startup")
@@ -1775,6 +1777,8 @@ class EmailAccountCreateRequest(BaseModel):
     min_interval_seconds: int = Field(default=60, ge=1, le=3600)
     template_subject: str = Field(default="", max_length=200)
     template_body: str = Field(default="", max_length=20000)
+    sender_title: str = Field(default="", max_length=80)
+    sender_wechat: str = Field(default="", max_length=80)
     timezone: str = Field(default="Asia/Shanghai", max_length=64)
     window_start: str = Field(default="09:00", max_length=5)
     window_end: str = Field(default="18:00", max_length=5)
@@ -1797,6 +1801,8 @@ class EmailAccountUpdateRequest(BaseModel):
     min_interval_seconds: int | None = Field(None, ge=1, le=3600)
     template_subject: str | None = Field(None, max_length=200)
     template_body: str | None = Field(None, max_length=20000)
+    sender_title: str | None = Field(None, max_length=80)
+    sender_wechat: str | None = Field(None, max_length=80)
     timezone: str | None = Field(None, max_length=64)
     window_start: str | None = Field(None, max_length=5)
     window_end: str | None = Field(None, max_length=5)
@@ -1812,6 +1818,20 @@ class EmailAccountTestRequest(BaseModel):
 
 
 
+class EmailTemplateCreateRequest(BaseModel):
+    name: str = Field(default="", max_length=80)
+    subject: str = Field(default="", max_length=200)
+    body: str = Field(default="", max_length=20000)
+    scope: str = Field(default="personal", max_length=20)
+    is_default: bool = False
+
+
+class EmailTemplateRecordUpdateRequest(BaseModel):
+    name: str = Field(default="", max_length=80)
+    subject: str = Field(default="", max_length=200)
+    body: str = Field(default="", max_length=20000)
+
+
 class EmailTemplateUpdateRequest(BaseModel):
     subject: str = Field(default="", max_length=200)
     body: str = Field(default="", max_length=20000)
@@ -1824,6 +1844,7 @@ class EmailSignatureUpdateRequest(BaseModel):
     website: str = Field(default="", max_length=500)
     contact_email: str = Field(default="", max_length=254)
     contact_phone: str = Field(default="", max_length=60)
+    contact_wechat: str = Field(default="", max_length=80)
     address: str = Field(default="", max_length=300)
     footer_text: str = Field(default="", max_length=300)
     accent_color: str = Field(default="#1c1917", max_length=7)
@@ -1859,6 +1880,8 @@ def _email_account_payload(row: dict[str, Any], actor: dict[str, Any]) -> dict[s
         "min_interval_seconds": int(row.get("min_interval_seconds") or 60),
         "template_subject": row.get("template_subject") or "",
         "template_body": row.get("template_body") or "",
+        "sender_title": row.get("sender_title") or "",
+        "sender_wechat": row.get("sender_wechat") or "",
         "timezone": row.get("timezone") or "Asia/Shanghai",
         "window_start": row.get("window_start") or "09:00",
         "window_end": row.get("window_end") or "18:00",
@@ -1870,6 +1893,7 @@ def _email_account_payload(row: dict[str, Any], actor: dict[str, Any]) -> dict[s
         "jitter_seconds": int(row.get("jitter_seconds") or 0),
         "auto_mark_contacted": bool(row.get("auto_mark_contacted")),
         "paused_campaigns": int(row.get("paused_campaigns") or 0),
+        "recoverable_campaigns": int(row.get("recoverable_campaigns") or 0),
         "enabled": bool(row.get("enabled")),
         "has_password": bool(row.get("password_encrypted")),
         "last_test_at": row.get("last_test_at"),
@@ -1934,6 +1958,7 @@ def _signature_payload(row: dict[str, Any], actor: dict[str, Any]) -> dict[str, 
         "website": row.get("website") or "",
         "contact_email": row.get("contact_email") or "",
         "contact_phone": row.get("contact_phone") or "",
+        "contact_wechat": row.get("contact_wechat") or "",
         "address": row.get("address") or "",
         "footer_text": row.get("footer_text") or "",
         "accent_color": row.get("accent_color") or "#1c1917",
@@ -1966,6 +1991,7 @@ def _validate_signature_payload(payload: EmailSignatureUpdateRequest) -> dict[st
         "website": website[:500],
         "contact_email": contact,
         "contact_phone": str(payload.contact_phone or "").strip()[:60],
+        "contact_wechat": str(payload.contact_wechat or "").strip()[:80],
         "address": str(payload.address or "").strip()[:300],
         "footer_text": str(payload.footer_text or "").strip()[:300],
         "accent_color": accent.lower(),
@@ -2092,6 +2118,8 @@ def create_email_account(
             key_fingerprint=key_fingerprint() or "",
             daily_limit=payload.daily_limit,
             min_interval_seconds=payload.min_interval_seconds,
+            sender_title=payload.sender_title,
+            sender_wechat=payload.sender_wechat,
             **policy,
             created_by=int(actor["id"]),
         )
@@ -2139,6 +2167,8 @@ def update_email_account(
         "username",
         "daily_limit",
         "min_interval_seconds",
+        "sender_title",
+        "sender_wechat",
         "enabled",
     ):
         value = getattr(payload, name)
@@ -2538,7 +2568,12 @@ class EmailOutboxRecipient(BaseModel):
 
 class EmailOutboxSendRequest(BaseModel):
     account_id: int
+    template_id: int | None = None
     recipients: list[EmailOutboxRecipient] = Field(min_length=1, max_length=200)
+
+
+class EmailRetryRequest(BaseModel):
+    confirm_unknown: bool = False
 
 
 @app.get("/api/email/outbox")
@@ -2582,11 +2617,18 @@ def send_email_outbox(
         raise HTTPException(404, "发件账号不存在")
     if not bool(account.get("enabled")):
         raise HTTPException(400, "发件账号已停用")
-    template = db.get_email_template()
+    if str(account.get("auth_error") or "").strip():
+        raise HTTPException(400, "发件账号认证失败，请先更新密码并测试")
+    _enforce_action_limit(f"email-outbox-send:{actor['id']}")
+    template = (
+        _template_for_actor(db, payload.template_id, actor)
+        if payload.template_id is not None
+        else db.get_default_email_template(int(actor["id"]))
+    )
     subject = str(template.get("subject") or "").strip()
     body = str(template.get("body") or "")
     if not subject or not body.strip():
-        raise HTTPException(400, "管理员尚未配置全局邮件模板")
+        raise HTTPException(400, "请先配置并可用的邮件模板")
     _validate_email_template(subject, body)
     try:
         weekdays = json.loads(account.get("weekdays") or "[1,2,3,4,5]")
@@ -2611,6 +2653,7 @@ def send_email_outbox(
             created_by=int(actor["id"]),
             scheduled_start=None,
             schedule=True,
+            policy_mode="account",
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -2637,6 +2680,7 @@ def send_email_outbox(
 def retry_outbox_recipient(
     recipient_id: int,
     http_request: Request,
+    payload: EmailRetryRequest | None = None,
     actor: dict[str, Any] = Depends(require_email_sender),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
@@ -2646,7 +2690,10 @@ def retry_outbox_recipient(
     if not _campaign_for_actor(db, int(recipient["campaign_id"]), actor):
         raise HTTPException(404, "收件人不存在")
     try:
-        db.retry_email_recipient(recipient_id)
+        db.retry_email_recipient(
+            recipient_id,
+            confirm_unknown=bool(payload and payload.confirm_unknown),
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     db.audit(
@@ -2707,6 +2754,8 @@ def preview_email_campaign(
             "account_name": "NIHPLOD 中国",
             "sender_name": "Jessi Zhang",
             "sender_email": "pr@nihplod.cn",
+            "sender_title": "品牌经理",
+            "sender_wechat": "jessi3587",
         }
     )
     return {
@@ -2977,6 +3026,7 @@ def get_email_campaign(
     return {
         "campaign": _campaign_payload(row),
         "recipients": recipients["items"],
+        "creation_skips": db.email_campaign_skips(campaign_id),
         "total": recipients["total"],
         "page": recipients["page"],
         "page_size": recipients["page_size"],
@@ -3034,13 +3084,17 @@ def resume_email_campaign(
 def retry_failed_email_recipients(
     campaign_id: int,
     http_request: Request,
+    payload: EmailRetryRequest | None = None,
     actor: dict[str, Any] = Depends(require_email_sender),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     if not _campaign_for_actor(db, campaign_id, actor):
         raise HTTPException(404, "发件任务不存在")
     try:
-        changed = db.retry_failed_email_recipients(campaign_id)
+        changed = db.retry_failed_email_recipients(
+            campaign_id,
+            confirm_unknown=bool(payload and payload.confirm_unknown),
+        )
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     db.audit(
@@ -3175,6 +3229,164 @@ def email_unsubscribe(
 
 
 
+
+def _template_for_actor(
+    db: Database, template_id: int, actor: dict[str, Any]
+) -> dict[str, Any]:
+    row = db.get_email_template_record(template_id)
+    if not row:
+        raise HTTPException(404, "模板不存在")
+    if row.get("scope") == "shared":
+        return row
+    if int(row.get("owner_user_id") or 0) != int(actor["id"]):
+        raise HTTPException(404, "模板不存在")
+    return row
+
+
+def _can_manage_template(row: dict[str, Any], actor: dict[str, Any]) -> bool:
+    if row.get("scope") == "shared":
+        return actor.get("role") == "admin"
+    return int(row.get("owner_user_id") or 0) == int(actor["id"])
+
+
+def _template_record_payload(
+    row: dict[str, Any], actor: dict[str, Any]
+) -> dict[str, Any]:
+    return {
+        "id": row.get("id"),
+        "name": row.get("name") or "",
+        "subject": row.get("subject") or "",
+        "body": row.get("body") or "",
+        "scope": row.get("scope") or "shared",
+        "owner_user_id": row.get("owner_user_id"),
+        "is_default": bool(row.get("is_default")),
+        "can_manage": _can_manage_template(row, actor),
+        "updated_at": row.get("updated_at") or "",
+    }
+
+
+@app.get("/api/email/templates")
+def list_email_templates(
+    actor: dict[str, Any] = Depends(require_email_sender),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    rows = db.email_templates_for_user(int(actor["id"]))
+    return {
+        "items": [_template_record_payload(row, actor) for row in rows],
+        "default_id": int(
+            (db.get_default_email_template(int(actor["id"])) or {}).get("id") or 0
+        ),
+    }
+
+
+@app.post("/api/email/templates")
+def create_email_template_record(
+    payload: EmailTemplateCreateRequest,
+    http_request: Request,
+    actor: dict[str, Any] = Depends(require_email_sender),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    scope = "shared" if payload.scope == "shared" else "personal"
+    if scope == "shared" and actor.get("role") != "admin":
+        raise HTTPException(403, "只有管理员可以创建共享模板")
+    subject = str(payload.subject or "").strip()
+    body = str(payload.body or "")
+    if not subject or not body.strip():
+        raise HTTPException(400, "请填写邮件主题和正文模板")
+    _validate_email_template(subject, body)
+    try:
+        row = db.create_email_template(
+            name=payload.name,
+            subject=subject,
+            body=body,
+            scope=scope,
+            owner_user_id=int(actor["id"]) if scope == "personal" else None,
+            is_default=payload.is_default,
+            created_by=int(actor["id"]),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    db.audit(
+        actor["id"],
+        "email.template_created",
+        f"email_template:{row.get('id')}",
+        _client_ip(http_request),
+        http_request.headers.get("user-agent", ""),
+        details={"scope": scope},
+    )
+    return _template_record_payload(row, actor)
+
+
+@app.put("/api/email/templates/{template_id}")
+def update_email_template_record(
+    template_id: int,
+    payload: EmailTemplateRecordUpdateRequest,
+    http_request: Request,
+    actor: dict[str, Any] = Depends(require_email_sender),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    row = _template_for_actor(db, template_id, actor)
+    if not _can_manage_template(row, actor):
+        raise HTTPException(403, "无权修改该模板")
+    subject = str(payload.subject or "").strip()
+    body = str(payload.body or "")
+    if not subject or not body.strip():
+        raise HTTPException(400, "请填写邮件主题和正文模板")
+    _validate_email_template(subject, body)
+    row = db.update_email_template_record(
+        template_id,
+        name=payload.name,
+        subject=subject,
+        body=body,
+        updated_by=int(actor["id"]),
+    )
+    db.audit(
+        actor["id"],
+        "email.template_updated",
+        f"email_template:{template_id}",
+        _client_ip(http_request),
+        http_request.headers.get("user-agent", ""),
+    )
+    return _template_record_payload(row, actor)
+
+
+@app.delete("/api/email/templates/{template_id}")
+def delete_email_template_record(
+    template_id: int,
+    http_request: Request,
+    actor: dict[str, Any] = Depends(require_email_sender),
+    db: Database = Depends(get_db),
+) -> dict[str, bool]:
+    row = _template_for_actor(db, template_id, actor)
+    if not _can_manage_template(row, actor):
+        raise HTTPException(403, "无权删除该模板")
+    try:
+        db.delete_email_template(template_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    db.audit(
+        actor["id"],
+        "email.template_deleted",
+        f"email_template:{template_id}",
+        _client_ip(http_request),
+        http_request.headers.get("user-agent", ""),
+    )
+    return {"deleted": True}
+
+
+@app.post("/api/email/templates/{template_id}/default")
+def set_default_email_template_record(
+    template_id: int,
+    actor: dict[str, Any] = Depends(require_email_sender),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    row = _template_for_actor(db, template_id, actor)
+    if not _can_manage_template(row, actor):
+        raise HTTPException(403, "无权修改该模板")
+    row = db.set_default_email_template(template_id)
+    return _template_record_payload(row, actor)
+
+
 @app.get("/api/email/template")
 def get_email_template(
     actor: dict[str, Any] = Depends(require_email_sender),
@@ -3222,7 +3434,7 @@ def update_email_template(
 @app.post("/api/email/template/preview")
 def preview_email_template(
     payload: EmailTemplateUpdateRequest,
-    admin: dict[str, Any] = Depends(require_admin),
+    actor: dict[str, Any] = Depends(require_email_sender),
 ) -> dict[str, str]:
     subject = str(payload.subject or "")
     body = str(payload.body or "")
@@ -3236,6 +3448,8 @@ def preview_email_template(
         "account_name": "NIHPLOD 中国",
         "sender_name": "Jessi Zhang",
         "sender_email": "pr@nihplod.cn",
+        "sender_title": "品牌经理",
+        "sender_wechat": "jessi3587",
     }
     return {
         "subject": render_template(subject, context),
@@ -5567,7 +5781,7 @@ def update_lead(
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     match_error = ""
-    if {"account_id", "profile_url", "platform"} & set(changes) and getattr(
+    if {"account_id", "platform_handle", "profile_url", "platform"} & set(changes) and getattr(
         settings, "lead_match_enabled", True
     ):
         try:

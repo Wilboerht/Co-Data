@@ -65,6 +65,9 @@ def _refresh_creators(
     print(f"达人库待刷新: {total} 条 ({platform})")
     if not total:
         return
+    if not apply:
+        print("dry-run：仅统计本地数据，未调用任何服务商接口；加 --apply 执行刷新")
+        return
 
     registry = load_registry(settings)
     if provider_code in {"auto", "cheapest", "default"}:
@@ -186,6 +189,18 @@ def _sha256(path: Path) -> str:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _secure_backup_tree(root: Path) -> None:
+    try:
+        root.chmod(0o700)
+    except OSError:
+        pass
+    for path in root.rglob("*"):
+        try:
+            path.chmod(0o700 if path.is_dir() else 0o600)
+        except OSError:
+            pass
 
 
 def _db_integrity(path: Path) -> tuple[bool, str, int | None]:
@@ -312,6 +327,7 @@ def _backup(
     (target / "manifest.json").write_text(
         json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    _secure_backup_tree(target)
     print(f"备份完成: {target}")
     print(f"包含: {', '.join(copied)}")
     report = _verify_backup(target)

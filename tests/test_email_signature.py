@@ -18,6 +18,7 @@ class EmailSignatureTests(unittest.TestCase):
             "website": "https://example.com/?a=1&b=2",
             "contact_email": "hello@example.com",
             "contact_phone": "123",
+            "contact_wechat": "wx-123",
             "address": "Road 1",
             "footer_text": "Footer",
             "accent_color": "#ff0000",
@@ -36,6 +37,7 @@ class EmailSignatureTests(unittest.TestCase):
             contact="reply@example.com",
         )
         self.assertIn("Moidas", text)
+        self.assertIn("微信：wx-123", text)
         self.assertIn("https://codata.example.com/u?token=x", text)
         self.assertIsNotNone(html_body)
         assert html_body is not None
@@ -43,6 +45,7 @@ class EmailSignatureTests(unittest.TestCase):
         self.assertIn("Hello &lt;world&gt;<br>", html_body)
         self.assertEqual(html_body.count('<p style="margin:0 0 16px 0;">'), 2)
         self.assertIn("Data &lt;Work&gt;", html_body)
+        self.assertIn("微信：wx-123", html_body)
         self.assertIn("https://example.com/?a=1&amp;b=2", html_body)
         self.assertLess(html_body.index("Moidas"), html_body.index("退订"))
         self.assertIn("退订", html_body.rsplit("</table>", 1)[0])

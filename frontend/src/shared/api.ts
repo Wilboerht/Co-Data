@@ -21,6 +21,8 @@ import type {
   EmailSignatureInput,
   EmailTemplate,
   EmailTemplateInput,
+  EmailTemplateRecord,
+  EmailTemplateRecordInput,
   EmailSuppression,
   EmailTarget,
   EmailWorkerStatus,
@@ -644,6 +646,31 @@ export const api = {
     ),
   getEmailWorkerStatus: () =>
     request<EmailWorkerStatus>("/email/worker-status"),
+  listEmailTemplates: () =>
+    request<{ items: EmailTemplateRecord[]; default_id: number }>(
+      "/email/templates",
+    ),
+  createEmailTemplateRecord: (payload: EmailTemplateRecordInput) =>
+    request<EmailTemplateRecord>("/email/templates", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateEmailTemplateRecord: (
+    templateId: number,
+    payload: Omit<EmailTemplateRecordInput, "scope" | "is_default">,
+  ) =>
+    request<EmailTemplateRecord>(`/email/templates/${templateId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteEmailTemplateRecord: (templateId: number) =>
+    request<{ deleted: boolean }>(`/email/templates/${templateId}`, {
+      method: "DELETE",
+    }),
+  setDefaultEmailTemplateRecord: (templateId: number) =>
+    request<EmailTemplateRecord>(`/email/templates/${templateId}/default`, {
+      method: "POST",
+    }),
   getEmailTemplate: () =>
     request<EmailTemplate>("/email/template"),
   updateEmailTemplate: (payload: EmailTemplateInput) =>
@@ -700,6 +727,7 @@ export const api = {
   },
   sendEmailOutbox: (payload: {
     account_id: number;
+    template_id?: number | null;
     recipients: {
       platform: string;
       user_id: string;
@@ -711,9 +739,10 @@ export const api = {
       "/email/outbox/send",
       { method: "POST", body: JSON.stringify(payload) },
     ),
-  retryEmailOutbox: (recipientId: number) =>
+  retryEmailOutbox: (recipientId: number, confirmUnknown = false) =>
     request<{ ok: boolean }>(`/email/outbox/${recipientId}/retry`, {
       method: "POST",
+      body: JSON.stringify({ confirm_unknown: confirmUnknown }),
     }),
   cancelEmailOutbox: (recipientId: number) =>
     request<{ ok: boolean }>(`/email/outbox/${recipientId}/cancel`, {
@@ -833,10 +862,10 @@ export const api = {
     request<EmailCampaign>(`/email/campaigns/${campaignId}/resume`, {
       method: "POST",
     }),
-  retryFailedEmailRecipients: (campaignId: number) =>
+  retryFailedEmailRecipients: (campaignId: number, confirmUnknown = false) =>
     request<EmailCampaign & { retried: number }>(
       `/email/campaigns/${campaignId}/retry-failed`,
-      { method: "POST" },
+      { method: "POST", body: JSON.stringify({ confirm_unknown: confirmUnknown }) },
     ),
   cancelEmailCampaign: (campaignId: number) =>
     request<EmailCampaign>(`/email/campaigns/${campaignId}/cancel`, {
@@ -861,6 +890,13 @@ export const api = {
     request<Balance>(`/balance?provider=${encodeURIComponent(provider)}`),
 };
 
+type WritableFileHandle = {
+  createWritable: () => Promise<{
+    write: (chunk: BufferSource) => Promise<void>;
+    close: () => Promise<void>;
+  }>;
+};
+
 export async function downloadFile(url: string, fallbackName: string): Promise<void> {
   const response = await fetch(url, { credentials: "same-origin" });
   if (!response.ok) {
@@ -879,6 +915,26 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
   const disposition = response.headers.get("content-disposition") || "";
   const match = /filename="?([^";]+)"?/i.exec(disposition);
   const name = match?.[1] || fallbackName;
+  const picker = (window as Window & {
+    showSaveFilePicker?: (options: { suggestedName: string }) => Promise<WritableFileHandle>;
+  }).showSaveFilePicker;
+  if (picker && response.body) {
+    try {
+      const handle = await picker({ suggestedName: name });
+      const writable = await handle.createWritable();
+      const reader = response.body.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        await writable.write(value);
+      }
+      await writable.close();
+      return;
+    } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      throw error;
+    }
+  }
   const blob = await response.blob();
   const objectUrl = URL.createObjectURL(blob);
   const anchor = document.createElement("a");

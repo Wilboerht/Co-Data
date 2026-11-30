@@ -55,6 +55,7 @@ class EmailAccountDbTests(unittest.TestCase):
         account_id: int,
         recipients: list[dict[str, str]] | None = None,
         schedule: bool = False,
+        policy_mode: str = "campaign",
     ) -> dict:
         return self.db.create_email_campaign(
             name="外联",
@@ -80,6 +81,7 @@ class EmailAccountDbTests(unittest.TestCase):
             created_by=1,
             scheduled_start="2030-01-01T00:00:00+00:00" if schedule else None,
             schedule=schedule,
+            policy_mode=policy_mode,
         )
 
     def test_account_scope_and_updates(self) -> None:
@@ -339,6 +341,101 @@ class EmailAccountDbTests(unittest.TestCase):
         self.assertEqual(
             self.db.email_campaign_detail(campaign["campaign_id"])["status"],
             "draft",
+        )
+    def test_unknown_retry_requires_confirmation_and_preserves_pause(self) -> None:
+        account_id = self._account()
+        campaign = self._campaign(account_id=account_id, schedule=True)
+        recipient = self.db.email_campaign_recipients(campaign["campaign_id"])["items"][0]
+        self.db._conn.execute(
+            "UPDATE email_recipients SET status = 'failed', error_code = 'unknown' WHERE id = ?",
+            (recipient["id"],),
+        )
+        self.db.pause_email_campaign(campaign["campaign_id"], "用户暂停")
+        self.db._conn.commit()
+        with self.assertRaises(ValueError):
+            self.db.retry_email_recipient(int(recipient["id"]))
+        self.db.retry_email_recipient(int(recipient["id"]), confirm_unknown=True)
+        self.assertEqual(
+            self.db.email_recipient(int(recipient["id"]))["status"], "pending"
+        )
+        self.assertEqual(
+            self.db.email_campaign_detail(campaign["campaign_id"])["status"],
+            "paused",
+        )
+
+    def test_bulk_resume_only_recovers_fixed_auth_campaigns(self) -> None:
+        account_id = self._account()
+        manual = self._campaign(account_id=account_id, schedule=True)
+        self.db.upsert_creator_basic(
+            {"platform": "xhs", "user_id": "u-two", "nickname": "达人二"}
+        )
+        self.db.add_creator_round(self.round_id, "xhs", "u-two")
+        self.db.update_review(self.round_id, "xhs", "u-two", status="adopted")
+        auth = self._campaign(
+            account_id=account_id,
+            recipients=[
+                {"platform": "xhs", "user_id": "u-two", "email": "two@example.com"}
+            ],
+            schedule=True,
+        )
+        self.db.pause_email_campaign(manual["campaign_id"], "用户暂停")
+        self.db.pause_email_campaign(auth["campaign_id"], "发件账号认证失败，请更新密码")
+        self.db.clear_email_account_auth(account_id)
+        resumed = self.db.resume_paused_campaigns_for_account(account_id)
+        self.assertEqual(resumed, 1)
+        self.assertEqual(
+            self.db.email_campaign_detail(manual["campaign_id"])["status"], "paused"
+        )
+        self.assertEqual(
+            self.db.email_campaign_detail(auth["campaign_id"])["status"], "scheduled"
+        )
+        self.assertEqual(
+            self.db.list_email_accounts(1)[0]["recoverable_campaigns"], 0
+        )
+
+    def test_outbox_after_cooldown_is_ready_and_has_campaign_metadata(self) -> None:
+        account_id = self._account()
+        campaign = self._campaign(account_id=account_id, schedule=True)
+        self.db._conn.execute(
+            "UPDATE email_recipients SET status = 'sent', sent_at = ?, "
+            "sent_date = '2020-01-01', next_attempt_at = NULL WHERE campaign_id = ?",
+            ("2020-01-01T00:00:00+00:00", campaign["campaign_id"]),
+        )
+        self.db._conn.execute(
+            "UPDATE email_campaigns SET status = 'completed' WHERE id = ?",
+            (campaign["campaign_id"],),
+        )
+        self.db._conn.commit()
+        result = self.db.email_outbox(platform="xhs")
+        self.assertEqual(result["items"][0]["status"], "ready")
+        self.assertEqual(result["items"][0]["campaign_status"], "completed")
+        self.assertIn("campaign_name", result["items"][0])
+        self.assertIn("next_attempt_at", result["items"][0])
+
+    def test_creation_skips_are_persisted_and_email_label_is_preserved(self) -> None:
+        account_id = self._account()
+        self.db.add_creator_email(
+            "xhs", "u-email", "cool@example.com", label="重要客户"
+        )
+        self.db.upsert_creator_basic(
+            {"platform": "xhs", "user_id": "u-two", "nickname": "达人二"}
+        )
+        self.db.add_creator_round(self.round_id, "xhs", "u-two")
+        self.db.update_review(self.round_id, "xhs", "u-two", status="adopted")
+        self.db.add_email_suppression("two@example.com", reason="退订")
+        result = self._campaign(
+            account_id=account_id,
+            recipients=[
+                {"platform": "xhs", "user_id": "u-email", "email": "cool@example.com"},
+                {"platform": "xhs", "user_id": "u-two", "email": "two@example.com"},
+            ],
+        )
+        self.assertEqual(result["inserted"], 1)
+        skips = self.db.email_campaign_skips(result["campaign_id"])
+        self.assertEqual(len(skips), 1)
+        self.assertEqual(skips[0]["reason"], "邮箱在退订名单")
+        self.assertEqual(
+            self.db.creator_emails("xhs", "u-email")[0]["label"], "重要客户"
         )
 
 

@@ -3,7 +3,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, LoaderCircle, Pencil, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/shared/api";
-import { fmtDateTime } from "@/shared/format";
 import type { EmailSignature, EmailSignatureInput } from "@/shared/types";
 import { Section } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
@@ -28,6 +27,7 @@ const EMPTY_SIGNATURE: EmailSignatureInput = {
   website: "",
   contact_email: "",
   contact_phone: "",
+  contact_wechat: "",
   address: "",
   footer_text: "",
   accent_color: "#1c1917",
@@ -41,6 +41,7 @@ function toInput(signature: EmailSignature): EmailSignatureInput {
     website: signature.website,
     contact_email: signature.contact_email,
     contact_phone: signature.contact_phone,
+    contact_wechat: signature.contact_wechat,
     address: signature.address,
     footer_text: signature.footer_text,
     accent_color: signature.accent_color || "#1c1917",
@@ -56,11 +57,62 @@ export function EmailSignatureSection() {
   });
   const signature = query.data;
 
+  const summary = query.isLoading ? (
+    <Skeleton className="h-10 w-full" />
+  ) : query.error ? (
+    <p className="text-sm text-destructive">
+      {query.error instanceof Error ? query.error.message : "加载公司签名失败"}
+    </p>
+  ) : signature ? (
+    <div className="flex flex-wrap items-center gap-3">
+      {signature.logo_url ? (
+        <img
+          src={signature.logo_url}
+          alt={signature.brand_name || "公司 Logo"}
+          className="h-9 w-auto max-w-24 rounded border bg-white object-contain p-1"
+        />
+      ) : (
+        <div className="flex h-9 w-20 items-center justify-center rounded border text-xs text-muted-foreground">
+          无 Logo
+        </div>
+      )}
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">
+            {signature.brand_name || signature.tagline || "未填写签名信息"}
+          </span>
+          <Badge
+            variant="outline"
+            className={
+              signature.enabled
+                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                : "border-border bg-muted text-muted-foreground"
+            }
+          >
+            {signature.enabled ? "已启用" : "未启用"}
+          </Badge>
+        </div>
+        <div className="truncate text-xs text-muted-foreground">
+          {[
+            signature.tagline,
+            signature.website,
+            signature.contact_email,
+            signature.contact_wechat
+              ? `微信 ${signature.contact_wechat}`
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · ") || "上传 Logo 或填写品牌信息后可启用"}
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <>
       <Section
         title="公司邮件签名"
-        description="全公司共用一套 HTML 签名和 Logo，自动附加在每封邮件正文之后、退订说明之前。"
+        description="自动附加在邮件正文之后、退订说明之前。"
         actions={
           <Button
             size="sm"
@@ -72,54 +124,7 @@ export function EmailSignatureSection() {
           </Button>
         }
       >
-        {query.isLoading ? (
-          <Skeleton className="h-20 w-full" />
-        ) : query.error ? (
-          <p className="text-sm text-destructive">
-            {query.error instanceof Error
-              ? query.error.message
-              : "加载公司签名失败"}
-          </p>
-        ) : signature ? (
-          <div className="flex flex-wrap items-center gap-4">
-            {signature.logo_url ? (
-              <img
-                src={signature.logo_url}
-                alt={signature.brand_name || "公司 Logo"}
-                className="h-14 max-w-40 rounded border bg-white object-contain p-1"
-              />
-            ) : (
-              <div className="flex h-14 w-28 items-center justify-center rounded border text-xs text-muted-foreground">
-                未上传 Logo
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">
-                  {signature.brand_name || "未设置品牌名"}
-                </span>
-                <Badge
-                  variant="outline"
-                  className={
-                    signature.enabled
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                      : "border-border bg-muted text-muted-foreground"
-                  }
-                >
-                  {signature.enabled ? "已启用" : "未启用"}
-                </Badge>
-              </div>
-              <div className="truncate text-sm text-muted-foreground">
-                {signature.tagline || "未设置标语"}
-              </div>
-              {signature.updated_at ? (
-                <div className="mt-1 text-xs text-muted-foreground">
-                  最近更新 {fmtDateTime(signature.updated_at)}
-                </div>
-              ) : null}
-            </div>
-          </div>
-        ) : null}
+        {summary}
       </Section>
 
       <Dialog open={open} onOpenChange={setOpen}>
@@ -303,7 +308,7 @@ function SignatureEditor({
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="signature-website">官网</Label>
+              <Label htmlFor="signature-website">中国官网</Label>
               <Input
                 id="signature-website"
                 value={form.website}
@@ -327,6 +332,15 @@ function SignatureEditor({
                 id="signature-phone"
                 value={form.contact_phone}
                 onChange={(event) => patch({ contact_phone: event.target.value })}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="signature-wechat">微信号</Label>
+              <Input
+                id="signature-wechat"
+                value={form.contact_wechat}
+                onChange={(event) => patch({ contact_wechat: event.target.value })}
+                placeholder="例如：jessi3587"
               />
             </div>
             <div className="space-y-2">

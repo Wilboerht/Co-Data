@@ -703,6 +703,111 @@ class DatabaseTests(unittest.TestCase):
             {"codata.sqlite.bak-test-03", "codata.sqlite.bak-test-04"},
         )
 
+    def test_full_backup_directories_follow_retention_policy(self) -> None:
+        root = Path(self.tmp.name)
+        backup_root = root / "backups"
+        for index in range(3):
+            target = backup_root / f"codata-2026010{index + 1}-000000"
+            target.mkdir(parents=True)
+            (target / "codata.sqlite").write_bytes(b"x" * 100)
+            timestamp = 1_767_225_600 + index
+            (target / "codata.sqlite").touch()
+            target.touch()
+            os.utime(target, (timestamp, timestamp))
+        report = self.db.prune_backups(retention_days=0, retention_count=1)
+        self.assertEqual(report["backups"], 3)
+        self.assertEqual(report["expired"], 2)
+        self.assertEqual(report["bytes"], 200)
+        applied = self.db.prune_backups(
+            retention_days=0, retention_count=1, apply=True
+        )
+        self.assertEqual(applied["deleted"], 2)
+        self.assertEqual(
+            [path.name for path in backup_root.iterdir()],
+            ["codata-20260103-000000"],
+        )
+
+    def test_schema_v24_adds_email_policy_and_skip_tables(self) -> None:
+        self.db.close()
+        path = Path(self.tmp.name) / "legacy-v24"
+        path.mkdir()
+        legacy = sqlite3.connect(path / "codata.sqlite")
+        legacy.executescript(
+            SCHEMA.replace(
+                "    paused_reason TEXT NOT NULL DEFAULT '',\n"
+                "    policy_mode TEXT NOT NULL DEFAULT 'campaign'\n",
+                "    paused_reason TEXT NOT NULL DEFAULT ''\n",
+            )
+            .replace("    sender_title TEXT NOT NULL DEFAULT '',\n", "")
+            .replace("    sender_wechat TEXT NOT NULL DEFAULT '',\n", "")
+        )
+        legacy.execute("DROP TABLE email_campaign_skips")
+        legacy.execute("PRAGMA user_version = 24")
+        legacy.execute(
+            "INSERT INTO rounds (id, name, status, created_at) "
+            "VALUES (1, 'OLD-V24', 'done', '2026-01-01')"
+        )
+        legacy.commit()
+        legacy.close()
+
+        self.db = Database(path)
+
+        campaign_columns = {
+            row["name"]
+            for row in self.db._conn.execute("PRAGMA table_info(email_campaigns)")
+        }
+        tables = {
+            row["name"]
+            for row in self.db._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+        self.assertIn("policy_mode", campaign_columns)
+        self.assertIn("email_campaign_skips", tables)
+        self.assertIn("round_cost_totals", tables)
+        self.assertEqual(
+            self.db._conn.execute("PRAGMA user_version").fetchone()[0],
+            SCHEMA_VERSION,
+        )
+        self.assertEqual(self.db.get_round(1)["name"], "OLD-V24")
+
+    def test_cost_totals_survive_repeated_api_retention(self) -> None:
+        round_id = self._seed_round()
+        job_id = self.db.claim_job(round_id)
+
+        def add_call(cost: int, timestamp: str) -> None:
+            self.db.log_api_call(
+                round_id,
+                "xhs",
+                "search",
+                {},
+                None,
+                200,
+                cost,
+                10,
+                job_id=job_id,
+            )
+            self.db._conn.execute(
+                "UPDATE api_calls SET ts = ? WHERE id = (SELECT MAX(id) FROM api_calls)",
+                (timestamp,),
+            )
+            self.db._conn.commit()
+
+        add_call(10, "2020-01-01T00:00:00.000+00:00")
+        add_call(20, "2020-01-02T00:00:00.000+00:00")
+        add_call(30, "2999-01-01T00:00:00.000+00:00")
+        self.assertEqual(self.db.prune_raw_and_calls(0, 1)["api_calls"], 2)
+        self.assertEqual(self.db.sum_round_cost(round_id), 60)
+        self.assertEqual(self.db.sum_job_cost(job_id), 60)
+        self.assertEqual(self.db.prune_raw_and_calls(0, 1)["api_calls"], 0)
+        self.assertEqual(self.db.sum_round_cost(round_id), 60)
+        self.assertEqual(self.db.sum_job_cost(job_id), 60)
+
+        add_call(5, "2020-01-03T00:00:00.000+00:00")
+        self.assertEqual(self.db.prune_raw_and_calls(0, 1)["api_calls"], 1)
+        self.assertEqual(self.db.sum_round_cost(round_id), 65)
+        self.assertEqual(self.db.sum_job_cost(job_id), 65)
+
     def test_cooperation_status_is_independent_of_latest_round(self) -> None:
         old_round = self._seed_round()
         self.db.update_review(old_round, "xhs", "u1", status="adopted")

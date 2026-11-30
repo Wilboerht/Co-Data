@@ -554,12 +554,13 @@ class Pipeline:
         job_id = getattr(self, "_active_job_id", None)
         client = getattr(provider_obj, "client", None)
         attempts = getattr(client, "last_attempts", 0)
+        attempt_count = max(1, int(attempts or 1))
+        actual_cost = int(getattr(client, "last_cost", 0) or 0) or cost * attempt_count
         native_amount = (
-            float(cost_native.amount) * max(1, int(attempts or 1))
+            float(cost_native.amount) * (actual_cost / cost if cost else attempt_count)
             if cost_native is not None
-            else float(cost) * max(1, int(attempts or 1))
+            else float(actual_cost)
         )
-        actual_cost = int(getattr(client, "last_cost", 0) or 0) or cost * max(1, int(attempts or 1))
         self.db.log_api_call(
             round_id,
             platform,
@@ -574,8 +575,8 @@ class Pipeline:
             provider=provider,
             cost_native=native_amount,
             cost_currency=native_currency,
-            estimated_cost=actual_cost,
-            attempt=max(1, int(attempts or 1)),
+            estimated_cost=cost * attempt_count,
+            attempt=attempt_count,
             status="ok",
         )
         if job_id:

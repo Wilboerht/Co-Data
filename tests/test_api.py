@@ -1455,6 +1455,78 @@ class ApiTests(unittest.TestCase):
                 os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
             key_tmp.cleanup()
 
+    def test_email_multi_templates(self) -> None:
+        listed = self.client.get("/api/email/templates")
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertGreaterEqual(len(listed.json()["items"]), 1)
+
+        shared = self.client.post(
+            "/api/email/templates",
+            json={
+                "name": "正式版",
+                "subject": "合作邀请 {{nickname}}",
+                "body": "你好 {{nickname}}",
+                "scope": "shared",
+                "is_default": True,
+            },
+        )
+        self.assertEqual(shared.status_code, 200, shared.text)
+        shared_id = shared.json()["id"]
+        self.assertEqual(shared.json()["scope"], "shared")
+        self.assertTrue(shared.json()["can_manage"])
+
+        personal = self.client.post(
+            "/api/email/templates",
+            json={
+                "name": "我的模板",
+                "subject": "Hi {{nickname}}",
+                "body": "我是 {{sender_name}}，微信 {{sender_wechat}}",
+                "scope": "personal",
+                "is_default": True,
+            },
+        )
+        self.assertEqual(personal.status_code, 200, personal.text)
+        personal_id = personal.json()["id"]
+        self.assertEqual(personal.json()["scope"], "personal")
+        listed = self.client.get("/api/email/templates").json()
+        self.assertEqual(listed["default_id"], personal_id)
+
+        updated = self.client.put(
+            f"/api/email/templates/{personal_id}",
+            json={
+                "name": "我的模板 2",
+                "subject": "Hi {{nickname}}",
+                "body": "{{sender_title}} {{sender_wechat}}",
+            },
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["name"], "我的模板 2")
+
+        second = self.client.post(
+            "/api/email/templates",
+            json={
+                "name": "备用模板",
+                "subject": "备用 {{nickname}}",
+                "body": "备用正文",
+                "scope": "personal",
+                "is_default": False,
+            },
+        )
+        self.assertEqual(second.status_code, 200, second.text)
+        second_id = second.json()["id"]
+        defaulted = self.client.post(f"/api/email/templates/{second_id}/default")
+        self.assertEqual(defaulted.status_code, 200, defaulted.text)
+        self.assertTrue(defaulted.json()["is_default"])
+        deleted = self.client.delete(f"/api/email/templates/{personal_id}")
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertEqual(
+            self.client.delete(f"/api/email/templates/{second_id}").status_code,
+            400,
+        )
+        legacy = self.client.get("/api/email/template")
+        self.assertEqual(legacy.status_code, 200, legacy.text)
+        self.assertEqual(legacy.json()["subject"], "合作邀请 {{nickname}}")
+
     def test_email_signature_and_logo(self) -> None:
         updated = self.client.put(
             "/api/email/signature",
@@ -1677,10 +1749,10 @@ class ApiTests(unittest.TestCase):
                 f"/api/email/accounts/{account_id}/resume-paused"
             )
             self.assertEqual(bulk_resume.status_code, 200, bulk_resume.text)
-            self.assertEqual(bulk_resume.json()["resumed"], 1)
-            resumed = self.client.get(f"/api/email/campaigns/{campaign_id}")
+            self.assertEqual(bulk_resume.json()["resumed"], 0)
+            resumed = self.client.post(f"/api/email/campaigns/{campaign_id}/resume")
             self.assertEqual(resumed.status_code, 200, resumed.text)
-            self.assertEqual(resumed.json()["campaign"]["status"], "scheduled")
+            self.assertEqual(resumed.json()["status"], "scheduled")
             retried = self.client.post(
                 f"/api/email/campaigns/{campaign_id}/retry-failed"
             )
@@ -2310,6 +2382,19 @@ class ApiTests(unittest.TestCase):
         self.client.headers.update({"X-CSRF-Token": login.json()["csrf_token"]})
         response = self.client.post("/api/keywords", json={"word": "越权关键词"})
         self.assertEqual(response.status_code, 403)
+    def test_lead_handle_edit_triggers_local_rematch(self) -> None:
+        created = self.client.post(
+            "/api/leads",
+            json={"platform": "xhs", "nickname": "待匹配"},
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        lead_id = created.json()["id"]
+        updated = self.client.patch(
+            f"/api/leads/{lead_id}", json={"platform_handle": "red_u1"}
+        )
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual(updated.json()["matched_user_id"], "u1")
+        self.assertEqual(updated.json()["matched_platform"], "xhs")
 
 
 if __name__ == "__main__":

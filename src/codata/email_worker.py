@@ -91,7 +91,7 @@ def _count_account_sent_today(db: Database, account_id: int, day: str) -> int:
         FROM email_recipients r
         JOIN email_campaigns c ON c.id = r.campaign_id
         WHERE c.account_id = ? AND r.status = 'sent'
-          AND date(r.sent_at) = ?
+          AND r.sent_date = ?
         """,
         (int(account_id), day),
     ).fetchone()
@@ -166,7 +166,6 @@ def _campaign_ready(
     if not _within_window(campaign, tz, now):
         return False, "不在发送时段"
     local_today = now.astimezone(tz).date().isoformat()
-    utc_today = now.astimezone(timezone.utc).date().isoformat()
     raw_daily_limit = campaign.get("daily_limit")
     daily_limit = 20 if raw_daily_limit is None else max(0, int(raw_daily_limit))
     if (
@@ -179,7 +178,7 @@ def _campaign_ready(
         20 if raw_account_limit is None else max(0, int(raw_account_limit))
     )
     if account_limit > 0 and (
-        _count_account_sent_today(db, int(campaign["account_id"]), utc_today)
+        _count_account_sent_today(db, int(campaign["account_id"]), local_today)
         >= account_limit
     ):
         return False, "已达到账号每日上限"
@@ -403,6 +402,8 @@ def _send_one(
             ),
             "sender_name": campaign.get("from_name") or "",
             "sender_email": campaign.get("from_email") or "",
+            "sender_title": campaign.get("sender_title") or "",
+            "sender_wechat": campaign.get("sender_wechat") or "",
         }
     )
     subject = render_template(str(campaign.get("subject") or ""), context)
@@ -573,6 +574,8 @@ def run_once(
     sender: Callable[..., str] = send_plain_email,
     now: datetime | None = None,
     max_sends: int = 5,
+    max_attempts: int = 25,
+    max_seconds: float = 60.0,
     cooldown_days: int = 30,
     creator_cooldown_days: int = 90,
     public_url: str = "",
@@ -586,6 +589,7 @@ def run_once(
         "paused": 0,
         "recovered": 0,
         "skipped": 0,
+        "processed": 0,
     }
     stats["recovered"] = _recover_stuck(db, now)
     signature = db.get_email_signature()
@@ -595,7 +599,13 @@ def run_once(
                a.password_encrypted, a.key_fingerprint, a.from_name, a.from_email,
                a.reply_to, a.daily_limit AS account_daily_limit,
                a.min_interval_seconds AS account_min_interval,
-               a.label AS account_label,
+               a.label AS account_label, a.sender_title, a.sender_wechat,
+               a.timezone AS account_timezone,
+               a.window_start AS account_window_start,
+               a.window_end AS account_window_end,
+               a.weekdays AS account_weekdays,
+               a.jitter_seconds AS account_jitter_seconds,
+               a.auto_mark_contacted AS account_auto_mark_contacted,
                a.enabled AS account_enabled, a.auth_error AS account_auth_error,
                u.role AS creator_role, u.can_send_email AS creator_can_send_email,
                u.disabled AS creator_disabled
@@ -609,11 +619,30 @@ def run_once(
         ) ASC, c.id ASC
         """
     ).fetchall()
+    started = time.monotonic()
     sent_total = 0
+    attempted = 0
+    blocked_accounts: set[int] = set()
     for raw in campaigns:
-        campaign = dict(raw)
-        if sent_total >= max_sends:
+        if (
+            sent_total >= max_sends
+            or attempted >= max_attempts
+            or time.monotonic() - started >= max_seconds
+        ):
             break
+        campaign = dict(raw)
+        account_id = int(campaign["account_id"])
+        if account_id in blocked_accounts:
+            continue
+        if campaign.get("policy_mode") == "account":
+            campaign.update(
+                timezone=campaign["account_timezone"],
+                window_start=campaign["account_window_start"],
+                window_end=campaign["account_window_end"],
+                weekdays=campaign["account_weekdays"],
+                jitter_seconds=campaign["account_jitter_seconds"],
+                auto_mark_contacted=campaign["account_auto_mark_contacted"],
+            )
         if not bool(campaign.get("account_enabled")):
             db.pause_email_campaign(int(campaign["id"]), "发件账号已停用")
             stats["paused"] += 1
@@ -645,6 +674,7 @@ def run_once(
         if not recipient:
             db.finish_email_campaign_if_done(int(campaign["id"]))
             continue
+        attempted += 1
         current_campaign = db._conn.execute(
             "SELECT status FROM email_campaigns WHERE id = ?", (int(campaign["id"]),)
         ).fetchone()
@@ -794,6 +824,7 @@ def run_once(
                 next_attempt_at=None,
             )
             stats["paused"] += 1
+            blocked_accounts.add(account_id)
         except EmailDeliveryStateError:
             stats["failed"] += 1
         except EmailSendError as exc:
@@ -801,6 +832,8 @@ def run_once(
                 db, campaign, recipient, exc, int(recipient["attempts"]), now
             )
             stats[outcome] = stats.get(outcome, 0) + 1
+            if outcome == "paused":
+                blocked_accounts.add(account_id)
         except Exception as exc:  # pragma: no cover - defensive
             logger.exception("email send crashed before SMTP acceptance: %s", exc)
             outcome = _handle_failure(
@@ -812,6 +845,7 @@ def run_once(
                 now,
             )
             stats[outcome] = stats.get(outcome, 0) + 1
+    stats["processed"] = attempted
     return stats
 
 
@@ -843,7 +877,7 @@ def start_email_worker(settings: Settings) -> None:
             try:
                 if not db.renew_email_worker(owner, now=now):
                     if not db.acquire_email_worker(
-                        owner, now=now, stale_seconds=900
+                        owner, now=now, stale_seconds=180
                     ):
                         time.sleep(TICK_SECONDS)
                         continue

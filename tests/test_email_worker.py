@@ -651,6 +651,75 @@ class EmailWorkerTests(unittest.TestCase):
                         campaign, ZoneInfo("UTC"), matching + timedelta(days=1)
                     )
                 )
+    def test_attempt_budget_limits_failed_work(self) -> None:
+        first_id = self._campaign(users=[("u1", "one@example.com")], auto_mark=False)
+        second_id = self._campaign(users=[("u2", "two@example.com")], auto_mark=False)
+        sender = FakeSender(EmailSendError("临时失败", kind="transient"))
+        stats = run_once(
+            self.db,
+            sender=sender,
+            now=FIXED_NOW,
+            max_sends=5,
+            max_attempts=1,
+        )
+        self.assertEqual(len(sender.calls), 1)
+        self.assertEqual(stats["processed"], 1)
+        rows = self.db._conn.execute(
+            "SELECT campaign_id, status, attempts FROM email_recipients ORDER BY campaign_id"
+        ).fetchall()
+        self.assertEqual(
+            [tuple(row) for row in rows],
+            [(first_id, "pending", 1), (second_id, "pending", 0)],
+        )
+
+    def test_account_policy_updates_apply_to_existing_outbox_campaign(self) -> None:
+        campaign_id = self._campaign(
+            users=[("u1", "one@example.com")], auto_mark=False
+        )
+        self.db._conn.execute(
+            "UPDATE email_campaigns SET policy_mode = 'account' WHERE id = ?",
+            (campaign_id,),
+        )
+        self.db.update_email_account(
+            self.account_id,
+            window_start="22:00",
+            window_end="23:00",
+        )
+        self.db._conn.commit()
+        sender = FakeSender()
+        stats = run_once(self.db, sender=sender, now=FIXED_NOW)
+        self.assertEqual(stats["sent"], 0)
+        self.db.update_email_account(
+            self.account_id,
+            window_start="00:00",
+            window_end="23:59",
+        )
+        stats = run_once(self.db, sender=sender, now=FIXED_NOW)
+        self.assertEqual(stats["sent"], 1)
+
+    def test_account_daily_limit_uses_campaign_local_date(self) -> None:
+        campaign_id = self._campaign(
+            users=[("u1", "one@example.com"), ("u2", "two@example.com")],
+            daily_limit=20,
+        )
+        self.db.update_email_account(self.account_id, daily_limit=1)
+        self.db._conn.execute(
+            "UPDATE email_campaigns SET timezone = 'Asia/Shanghai' WHERE id = ?",
+            (campaign_id,),
+        )
+        self.db._conn.execute(
+            "UPDATE email_recipients SET status = 'sent', sent_at = ?, sent_date = ? "
+            "WHERE campaign_id = ? AND creator_user_id = 'u1'",
+            ("2026-01-01T16:00:00+00:00", "2026-01-01", campaign_id),
+        )
+        self.db._conn.commit()
+        sender = FakeSender()
+        stats = run_once(
+            self.db,
+            sender=sender,
+            now=datetime(2026, 1, 1, 16, 30, tzinfo=timezone.utc),
+        )
+        self.assertEqual(stats["sent"], 1)
 
 
 if __name__ == "__main__":

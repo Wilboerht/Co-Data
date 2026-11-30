@@ -29,6 +29,7 @@ def render_signature_text(signature: dict[str, Any]) -> str:
     website = str(signature.get("website") or "").strip()
     email = str(signature.get("contact_email") or "").strip()
     phone = str(signature.get("contact_phone") or "").strip()
+    wechat = str(signature.get("contact_wechat") or "").strip()
     address = str(signature.get("address") or "").strip()
     footer = str(signature.get("footer_text") or "").strip()
     if brand:
@@ -36,10 +37,12 @@ def render_signature_text(signature: dict[str, Any]) -> str:
     if tagline:
         lines.append(tagline)
     if website:
-        lines.append(f"官网：{website}")
+        lines.append(f"中国官网：{website}")
     contact = " · ".join(item for item in (email, phone) if item)
     if contact:
         lines.append(f"联系：{contact}")
+    if wechat:
+        lines.append(f"微信：{wechat}")
     if address:
         lines.append(address)
     if footer:
@@ -55,6 +58,7 @@ def _signature_html(signature: dict[str, Any], logo_url: str) -> str:
     website = str(signature.get("website") or "").strip()
     email = str(signature.get("contact_email") or "").strip()
     phone = html.escape(str(signature.get("contact_phone") or "").strip())
+    wechat = html.escape(str(signature.get("contact_wechat") or "").strip())
     address = html.escape(str(signature.get("address") or "").strip()).replace(
         "\n", "<br>"
     )
@@ -67,17 +71,25 @@ def _signature_html(signature: dict[str, Any], logo_url: str) -> str:
     if website:
         safe_website = html.escape(website, quote=True)
         contact_parts.append(
-            f'<a href="{safe_website}" style="color:{accent};text-decoration:none;">'
-            f"{html.escape(website)}</a>"
+            '中国官网：<a href="'
+            + safe_website
+            + f'" style="color:{accent};text-decoration:none;word-break:break-all;">'
+            + html.escape(website)
+            + "</a>"
         )
     if email:
         safe_email = html.escape(email, quote=True)
         contact_parts.append(
-            f'<a href="mailto:{safe_email}" style="color:{accent};'
-            f'text-decoration:none;">{html.escape(email)}</a>'
+            '邮箱：<a href="mailto:'
+            + safe_email
+            + f'" style="color:{accent};text-decoration:none;">'
+            + html.escape(email)
+            + "</a>"
         )
     if phone:
-        contact_parts.append(phone)
+        contact_parts.append(f"电话：{phone}")
+    if wechat:
+        contact_parts.append(f"微信：{wechat}")
 
     details: list[str] = []
     if not logo_url and brand:
@@ -87,7 +99,7 @@ def _signature_html(signature: dict[str, Any], logo_url: str) -> str:
         )
     if tagline:
         details.append(
-            '<div style="margin:0 0 8px 0;font-size:13px;line-height:1.5;'
+            '<div style="margin:0 0 6px 0;font-size:13px;line-height:1.5;'
             f'color:#57534e;">{tagline}</div>'
         )
     if contact_parts:
@@ -98,12 +110,12 @@ def _signature_html(signature: dict[str, Any], logo_url: str) -> str:
         )
     if address:
         details.append(
-            '<div style="margin-top:8px;font-size:12px;line-height:1.6;'
+            '<div style="margin-top:5px;font-size:12px;line-height:1.6;'
             f'color:#78716c;">{address}</div>'
         )
     if footer:
         details.append(
-            '<div style="margin-top:6px;font-size:11px;line-height:1.6;'
+            '<div style="margin-top:5px;font-size:11px;line-height:1.6;'
             f'color:#a8a29e;">{footer}</div>'
         )
     if logo_url and not details and brand:
@@ -116,22 +128,19 @@ def _signature_html(signature: dict[str, Any], logo_url: str) -> str:
         content = (
             '<table role="presentation" width="100%" cellpadding="0" '
             'cellspacing="0" border="0"><tr>'
-            '<td width="140" valign="top" style="width:140px;padding:0 20px 0 0;">'
+            '<td width="100" valign="middle" style="width:100px;padding:0 18px 0 0;">'
             f'<img src="{html.escape(logo_url, quote=True)}" '
-            f'alt="{brand or "公司 Logo"}" width="140" '
-            'style="display:block;width:140px;max-width:100%;height:auto;'
+            f'alt="{brand or "公司 Logo"}" width="100" '
+            'style="display:block;width:100px;max-width:100%;height:auto;'
             'border:0;margin:0;">'
             "</td>"
-            '<td valign="top">' + "".join(details) + "</td>"
+            '<td valign="middle">' + "".join(details) + "</td>"
             "</tr></table>"
         )
     else:
         content = "".join(details)
 
-    return (
-        '<div style="margin-top:28px;padding-top:18px;'
-        f'border-top:2px solid {accent};">{content}</div>'
-    )
+    return f'<div style="margin-top:26px;">{content}</div>'
 
 
 def _body_to_html(body: str) -> str:
@@ -168,10 +177,7 @@ def compose_email_bodies(
             + unsubscribe_url
         )
     else:
-        text += "\n\n---\n如不希望再收到此类邮件，请回复本邮件退订"
-        if contact:
-            text += f"（{contact}）"
-        text += "。"
+        text += "\n\n---\n如不希望再收到此类邮件，请直接回复本邮件退订。"
 
     if not signature_enabled:
         return text, None
@@ -196,9 +202,7 @@ def compose_email_bodies(
             '<div style="margin-top:22px;padding-top:14px;'
             'border-top:1px solid #e7e5e4;">'
             '<p style="margin:0;font-size:12px;line-height:1.6;color:#78716c;">'
-            "如不希望再收到此类邮件，请直接回复本邮件"
-            + (f"（{html.escape(contact)}）" if contact else "")
-            + "。</p></div>"
+            "如不希望再收到此类邮件，请直接回复本邮件退订。</p></div>"
         )
     body_html = _body_to_html(body)
     document = (

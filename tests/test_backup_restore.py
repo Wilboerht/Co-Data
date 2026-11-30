@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import stat
 import sys
 import tempfile
 import unittest
@@ -60,6 +62,14 @@ class BackupRestoreTests(unittest.TestCase):
         self.assertTrue(
             (target / "email_assets" / ("a" * 32 + ".png")).is_file()
         )
+
+    @unittest.skipIf(os.name == "nt", "Windows 不提供 POSIX 权限位")
+    def test_backup_permissions_are_private(self) -> None:
+        target = self._create_backup()
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o700)
+        for path in target.rglob("*"):
+            expected = 0o700 if path.is_dir() else 0o600
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), expected, str(path))
 
     def test_restore_overwrites_database_env_and_attachments(self) -> None:
         target = self._create_backup()

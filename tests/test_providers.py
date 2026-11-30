@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 import httpx
 
+from codata.admin_cli import _refresh_creators
 from codata.client import DataFlowClient, ProviderError, RnoteClient
 from codata.config import Settings
 from codata.db import Database
@@ -49,6 +50,24 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(prices["dataflow"].tokens(registry.usd_cny, registry.token_cny), 45)
         self.assertEqual(prices["rnote"].tokens(registry.usd_cny, registry.token_cny), 72)
         self.assertEqual(str(prices["rnote"].cny(registry.usd_cny, registry.token_cny)), "0.072")
+
+    def test_creator_refresh_dry_run_does_not_create_provider(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with Database(Path(tmp)) as db:
+                db.upsert_creator_basic(
+                    {"platform": "xhs", "user_id": "dry-run", "nickname": "本地达人"}
+                )
+                with patch("codata.admin_cli.load_registry") as registry:
+                    _refresh_creators(
+                        db,
+                        Settings(host="", token=""),
+                        platform="xhs",
+                        provider_code="auto",
+                        limit=None,
+                        apply=False,
+                        allow_partial=False,
+                    )
+                registry.assert_not_called()
 
     def test_host_allowlist_rejects_untrusted_host(self) -> None:
         with self.assertRaises(PlatformConfigError):
@@ -162,10 +181,10 @@ class ProviderTests(unittest.TestCase):
                     self.assertTrue(result["data"]["ok"])
                     call = db.recent_api_calls(1, limit=1)[0]
                     self.assertEqual(call["attempt"], 2)
-                    self.assertEqual(call["cost"], 90)
+                    self.assertEqual(call["cost"], 45)
                     self.assertEqual(call["estimated_cost"], 90)
-                    self.assertEqual(client.cost, 90)
-                    self.assertEqual(client.last_cost, 90)
+                    self.assertEqual(client.cost, 45)
+                    self.assertEqual(client.last_cost, 45)
         finally:
             client.close()
 

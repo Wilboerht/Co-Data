@@ -447,6 +447,8 @@ export interface EmailAccount {
   min_interval_seconds: number;
   template_subject: string;
   template_body: string;
+  sender_title: string;
+  sender_wechat: string;
   timezone: string;
   window_start: string;
   window_end: string;
@@ -454,6 +456,7 @@ export interface EmailAccount {
   jitter_seconds: number;
   auto_mark_contacted: boolean;
   paused_campaigns: number;
+  recoverable_campaigns: number;
   enabled: boolean;
   has_password: boolean;
   last_test_at: string | null;
@@ -480,6 +483,8 @@ export interface EmailAccountInput {
   min_interval_seconds?: number;
   template_subject?: string;
   template_body?: string;
+  sender_title?: string;
+  sender_wechat?: string;
   timezone?: string;
   window_start?: string;
   window_end?: string;
@@ -577,6 +582,15 @@ export interface EmailCampaign {
 export interface EmailCampaignDetail {
   campaign: EmailCampaign;
   recipients: EmailRecipient[];
+  creation_skips: {
+    id: number;
+    campaign_id: number;
+    creator_platform: string;
+    creator_user_id: string;
+    email_normalized: string;
+    reason: string;
+    created_at: string;
+  }[];
   total: number;
   page: number;
   page_size: number;
@@ -613,6 +627,11 @@ export interface EmailOutboxItem {
   error_message: string;
   attempts: number;
   manual_retries: number;
+  next_attempt_at: string | null;
+  campaign_status: string | null;
+  paused_reason: string;
+  campaign_name: string | null;
+  campaign_updated_at: string | null;
   last_sent_at: string;
   cooldown_until: string;
   cooldown_reason: string;
@@ -638,6 +657,26 @@ export interface EmailTemplateInput {
   body: string;
 }
 
+export interface EmailTemplateRecord {
+  id: number;
+  name: string;
+  subject: string;
+  body: string;
+  scope: "shared" | "personal";
+  owner_user_id: number | null;
+  is_default: boolean;
+  can_manage: boolean;
+  updated_at: string;
+}
+
+export interface EmailTemplateRecordInput {
+  name: string;
+  subject: string;
+  body: string;
+  scope: "shared" | "personal";
+  is_default: boolean;
+}
+
 export interface EmailSignature {
   enabled: boolean;
   brand_name: string;
@@ -645,6 +684,7 @@ export interface EmailSignature {
   website: string;
   contact_email: string;
   contact_phone: string;
+  contact_wechat: string;
   address: string;
   footer_text: string;
   accent_color: string;
@@ -661,6 +701,7 @@ export interface EmailSignatureInput {
   website: string;
   contact_email: string;
   contact_phone: string;
+  contact_wechat: string;
   address: string;
   footer_text: string;
   accent_color: string;

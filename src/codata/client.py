@@ -235,8 +235,6 @@ class DataFlowClient:
                     getattr(self.provider, "allowed_hosts", None) or self.settings.dataflow_allowed_hosts,
                     "dataflow",
                 )
-                self.last_cost += cost
-                self.cost += cost
                 if response.status_code in FATAL_STATUS:
                     raise ProviderError(
                         response.status_code,
@@ -284,6 +282,8 @@ class DataFlowClient:
                 except (TypeError, ValueError):
                     success = False
             if success:
+                self.last_cost += cost
+                self.cost += cost
                 return payload
 
             message = payload.get("msg") or payload.get("message") or "未知错误"
@@ -350,8 +350,6 @@ class RnoteClient:
                     getattr(self.provider, "allowed_hosts", None) or self.settings.rnote_allowed_hosts,
                     "rnote",
                 )
-                self.last_cost += cost
-                self.cost += cost
                 if response.status_code in FATAL_STATUS:
                     raise RnoteError(
                         response.status_code,
@@ -404,6 +402,8 @@ class RnoteClient:
                     continue
                 raise error
 
+            self.last_cost += cost
+            self.cost += cost
             return payload
 
         raise RnoteError(None, f"重试后仍失败: {last_error}")
@@ -489,8 +489,6 @@ class JsonProviderClient:
                     self.provider.allowed_hosts,
                     self.provider.id,
                 )
-                self.last_cost += cost
-                self.cost += cost
                 if response.status_code in FATAL_STATUS:
                     raise ProviderError(
                         response.status_code,
@@ -542,6 +540,8 @@ class JsonProviderClient:
                     provider=self.provider.id,
                     status=response.status_code,
                 )
+            self.last_cost += cost
+            self.cost += cost
             return payload
         raise ProviderError(None, f"重试后仍失败: {last_error}", provider=self.provider.id)
 

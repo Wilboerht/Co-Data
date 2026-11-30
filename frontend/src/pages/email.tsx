@@ -22,7 +22,7 @@ import type {
   EmailOutboxItem,
 } from "@/shared/types";
 import { EmailSignatureSection } from "@/components/email-signature";
-import { EmailTemplateDialog, EmailTemplateSection } from "@/components/email-template";
+import { EmailTemplatesPanel } from "@/components/email-template";
 import { EmptyState, ErrorState, Page, PageHeader, Section } from "@/components/page";
 import {
   Dialog,
@@ -143,6 +143,8 @@ const EMPTY_ACCOUNT: EmailAccountInput = {
   password: "",
   daily_limit: 0,
   min_interval_seconds: 60,
+  sender_title: "",
+  sender_wechat: "",
   timezone: DEFAULT_TIMEZONE,
   window_start: "09:00",
   window_end: "18:00",
@@ -235,7 +237,13 @@ function outboxNote(item: EmailOutboxItem) {
     return "达人尚未采用；先在达人库标记已采用后才能发送";
   }
   if (item.status === "pending") {
-    return "等待 worker 按账号策略发送";
+    if (item.campaign_status === "paused") {
+      return item.paused_reason || "活动已暂停，恢复后继续";
+    }
+    if (item.next_attempt_at) {
+      return `下次自动重试：${fmtDateTime(item.next_attempt_at)}`;
+    }
+    return "等待 worker 按账号最新策略发送";
   }
   if (item.status === "sending") {
     return "SMTP 发送中";
@@ -343,7 +351,11 @@ function SuppressionSection() {
                     size="icon-sm"
                     variant="ghost"
                     aria-label="移除退订邮箱"
-                    onClick={() => deleteMutation.mutate(item.id)}
+                    onClick={() => {
+                      if (window.confirm(`将 ${item.email} 移出退订名单？之后可再次被外联。`)) {
+                        deleteMutation.mutate(item.id);
+                      }
+                    }}
                     disabled={deleteMutation.isPending}
                   >
                     <Trash2 />
@@ -363,7 +375,7 @@ export function EmailPage() {
   const isAdmin = user?.role === "admin";
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState<"outbox" | "accounts">("outbox");
+  const [tab, setTab] = useState<"outbox" | "accounts" | "templates">("outbox");
   const [selectedAccountId, setSelectedAccountId] = useState("");
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<EmailAccount | null>(null);
@@ -373,7 +385,7 @@ export function EmailPage() {
   const [accountPreset, setAccountPreset] = useState("custom");
   const [accountAdvancedOpen, setAccountAdvancedOpen] = useState(false);
   const [accountWeekdayMode, setAccountWeekdayMode] = useState("workdays");
-  const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
   const [showAccountPassword, setShowAccountPassword] = useState(false);
   const [testRecipient, setTestRecipient] = useState("");
 
@@ -395,10 +407,10 @@ export function EmailPage() {
     queryFn: api.getSettings,
     enabled: tab === "outbox",
   });
-  const templateQuery = useQuery({
-    queryKey: ["email-template"],
-    queryFn: api.getEmailTemplate,
-    enabled: tab === "outbox" || tab === "accounts",
+  const templatesQuery = useQuery({
+    queryKey: ["email-templates"],
+    queryFn: api.listEmailTemplates,
+    enabled: tab === "outbox" || tab === "templates",
   });
   const workerQuery = useQuery({
     queryKey: ["email-worker-status"],
@@ -456,6 +468,12 @@ export function EmailPage() {
   const rounds = roundsQuery.data ?? [];
   const items = outboxQuery.data?.items ?? [];
   const counts = outboxQuery.data?.counts ?? {};
+  const templates = templatesQuery.data?.items ?? [];
+  const defaultTemplateId = templatesQuery.data?.default_id ?? 0;
+  const activeTemplate =
+    templates.find((item) => item.id === selectedTemplateId) ||
+    templates.find((item) => item.id === defaultTemplateId) ||
+    templates[0];
   const totalCount = Object.values(counts).reduce(
     (sum, value) => sum + Number(value || 0),
     0,
@@ -468,9 +486,16 @@ export function EmailPage() {
   const readyItems = items.filter(
     (item) => item.status === "ready" && item.email,
   );
+  const selectedReadyCount = selectedItems.filter((item) => item.status === "ready").length;
+  const selectedPendingCount = selectedItems.filter(
+    (item) => item.status === "pending" && item.recipient_id,
+  ).length;
+  const selectableItems = items.filter(
+    (item) => item.status === "ready" || item.status === "pending",
+  );
   const allVisibleSelected =
-    readyItems.length > 0 &&
-    readyItems.every((item) => Boolean(selected[`${item.platform}|${item.user_id}`]));
+    selectableItems.length > 0 &&
+    selectableItems.every((item) => Boolean(selected[`${item.platform}|${item.user_id}`]));
 
   const openCreateAccount = () => {
     setEditingAccount(null);
@@ -499,6 +524,8 @@ export function EmailPage() {
       password: "",
       daily_limit: account.daily_limit,
       min_interval_seconds: account.min_interval_seconds,
+      sender_title: account.sender_title,
+      sender_wechat: account.sender_wechat,
       timezone: account.timezone,
       window_start: account.window_start,
       window_end: account.window_end,
@@ -576,6 +603,7 @@ export function EmailPage() {
       }
       return api.sendEmailOutbox({
         account_id: activeAccount.id,
+        template_id: activeTemplate?.id ?? null,
         recipients: rows.map((item) => ({
           platform: item.platform,
           user_id: item.user_id,
@@ -597,13 +625,30 @@ export function EmailPage() {
       toast.error(error instanceof Error ? error.message : "发送失败"),
   });
   const retryMutation = useMutation({
-    mutationFn: (recipientId: number) => api.retryEmailOutbox(recipientId),
+    mutationFn: ({ recipientId, confirmUnknown }: { recipientId: number; confirmUnknown: boolean }) =>
+      api.retryEmailOutbox(recipientId, confirmUnknown),
     onSuccess: async () => {
-      toast.success("已重新加入待发");
+      toast.success("已重新加入重试队列；暂停的活动需恢复后才会发送");
       await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "重试失败"),
+  });
+  const campaignActionMutation = useMutation({
+    mutationFn: ({ campaignId, action }: { campaignId: number; action: "pause" | "resume" }) =>
+      action === "pause"
+        ? api.pauseEmailCampaign(campaignId)
+        : api.resumeEmailCampaign(campaignId),
+    onSuccess: async (_result, { action }) => {
+      toast.success(
+        action === "pause"
+          ? "活动已暂停；正在 SMTP 发送的一封可能仍会完成"
+          : "活动已恢复，将按账号最新策略发送",
+      );
+      await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "活动操作失败"),
   });
   const cancelMutation = useMutation({
     mutationFn: (recipientId: number) => api.cancelEmailOutbox(recipientId),
@@ -614,6 +659,25 @@ export function EmailPage() {
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "取消失败"),
+  });
+  const bulkCancelMutation = useMutation({
+    mutationFn: async (recipientIds: number[]) => {
+      const results = await Promise.allSettled(
+        recipientIds.map((recipientId) => api.cancelEmailOutbox(recipientId)),
+      );
+      const failed = results.filter((result) => result.status === "rejected");
+      if (failed.length) {
+        throw new Error(`${failed.length} 封取消失败，请刷新后核对状态`);
+      }
+      return { cancelled: recipientIds.length };
+    },
+    onSuccess: async ({ cancelled }) => {
+      toast.success(`已取消 ${cancelled} 封待发邮件`);
+      setSelected({});
+      await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "批量取消失败"),
   });
   const saveEmailMutation = useMutation({
     mutationFn: ({ item, email }: { item: EmailOutboxItem; email: string }) =>
@@ -636,24 +700,44 @@ export function EmailPage() {
       return;
     }
     if (
-      !String(templateQuery.data?.subject || "").trim() ||
-      !String(templateQuery.data?.body || "").trim()
+      !String(activeTemplate?.subject || "").trim() ||
+      !String(activeTemplate?.body || "").trim()
     ) {
-      toast.error("管理员尚未配置全局邮件模板");
+      toast.error("请先选择一套可用的邮件模板");
       return;
     }
-    if (!rows.length) {
+    const readyRows = rows.filter((item) => item.status === "ready" && item.email);
+    if (!readyRows.length) {
       toast.error("请选择可发送的达人");
       return;
     }
-    if (rows.some((item) => !item.email)) {
-      toast.error("选中的达人缺少邮箱，请先补充");
+    if (!window.confirm(`使用 ${activeAccount.from_email} 发送 ${readyRows.length} 封邮件？`)) {
       return;
     }
-    if (!window.confirm(`使用 ${activeAccount.from_email} 发送 ${rows.length} 封邮件？`)) {
+    sendMutation.mutate(readyRows);
+  };
+
+  const retryItem = (item: EmailOutboxItem) => {
+    const unknown = item.error_code === "unknown";
+    if (
+      unknown &&
+      !window.confirm("这封邮件的发送结果未知，可能已经送达。请先人工核实；仍确定重试吗？")
+    ) {
       return;
     }
-    sendMutation.mutate(rows);
+    retryMutation.mutate({
+      recipientId: item.recipient_id as number,
+      confirmUnknown: unknown,
+    });
+  };
+
+  const cancelSelected = () => {
+    const ids = selectedItems
+      .filter((item) => item.status === "pending" && item.recipient_id)
+      .map((item) => item.recipient_id as number);
+    if (!ids.length) return;
+    if (!window.confirm(`确定取消选中的 ${ids.length} 封待发邮件？`)) return;
+    bulkCancelMutation.mutate(ids);
   };
 
   const toggleSelected = (item: EmailOutboxItem, checked: boolean) => {
@@ -685,7 +769,9 @@ export function EmailPage() {
     <Page>
       <Tabs
         value={tab}
-        onValueChange={(value) => setTab(value as "outbox" | "accounts")}
+        onValueChange={(value) =>
+          setTab(value as "outbox" | "accounts" | "templates")
+        }
         className="flex flex-1 flex-col gap-6"
       >
         <PageHeader
@@ -696,6 +782,7 @@ export function EmailPage() {
               <TabsList>
                 <TabsTrigger value="outbox">发件列表</TabsTrigger>
                 <TabsTrigger value="accounts">发件账号</TabsTrigger>
+                <TabsTrigger value="templates">邮件模板</TabsTrigger>
               </TabsList>
               {tab === "outbox" ? (
                 <Button
@@ -715,8 +802,6 @@ export function EmailPage() {
 
         <TabsContent value="accounts" className="space-y-6">
         <div className="space-y-6">
-          {isAdmin ? <EmailTemplateSection /> : null}
-          {isAdmin ? <EmailSignatureSection /> : null}
           <Section
             title="发件账号"
             description="账号只维护 SMTP 和发送策略；邮件内容由全局模板和公司签名统一管理。"
@@ -810,11 +895,15 @@ export function EmailPage() {
                           >
                             测试
                           </Button>
-                          {account.can_manage && account.paused_campaigns > 0 ? (
+                          {account.can_manage && account.recoverable_campaigns > 0 ? (
                             <Button
                               size="sm"
                               variant="outline"
-                              onClick={() => resumeAccountMutation.mutate(account.id)}
+                              onClick={() => {
+                                if (window.confirm(`仅恢复 ${account.recoverable_campaigns} 个已修复的认证失败活动？`)) {
+                                  resumeAccountMutation.mutate(account.id);
+                                }
+                              }}
                               disabled={
                                 resumeAccountMutation.isPending || !account.enabled
                               }
@@ -901,24 +990,44 @@ export function EmailPage() {
                       </SelectContent>
                     </Select>
                   </div>
+                  <div className="w-56 max-w-full space-y-1">
+                    <Label className="text-xs text-muted-foreground">发送模板</Label>
+                    <Select
+                      value={activeTemplate ? String(activeTemplate.id) : ""}
+                      onValueChange={(value) =>
+                        setSelectedTemplateId(Number(value) || null)
+                      }
+                      disabled={templates.length === 0}
+                    >
+                      <SelectTrigger className="w-full">
+                        <SelectValue placeholder="没有可用模板" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {templates.map((item) => (
+                          <SelectItem key={item.id} value={String(item.id)}>
+                            {item.name}
+                            {item.scope === "shared" ? "（共享）" : ""}
+                            {item.is_default ? " · 默认" : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs text-muted-foreground">当前全局模板</div>
-                    <div className="truncate text-sm font-medium">
-                      {templateQuery.data?.subject || "尚未配置全局模板"}
+                    <div className="truncate text-xs text-muted-foreground">
+                      {activeTemplate?.subject || "请选择或创建邮件模板"}
                     </div>
                     <div className="truncate text-xs text-muted-foreground">
-                      {templateQuery.data?.body || "请联系管理员在发件账号页配置"}
+                      {activeTemplate?.body || "模板在「邮件模板」中维护"}
                     </div>
                   </div>
-                  {isAdmin ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setTemplateDialogOpen(true)}
-                    >
-                      <Pencil /> 编辑模板
-                    </Button>
-                  ) : null}
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setTab("templates")}
+                  >
+                    <Pencil /> 模板管理
+                  </Button>
                   <Button
                     size="sm"
                     variant="outline"
@@ -932,14 +1041,15 @@ export function EmailPage() {
                   >
                     账号设置
                   </Button>
+
                 </>
               )}
             </CardContent>
           </Card>
 
-          {!templateQuery.data?.subject || !templateQuery.data?.body ? (
+          {!activeTemplate?.subject || !activeTemplate?.body ? (
             <p className="text-sm text-amber-700">
-              管理员尚未配置完整的全局邮件模板，填写后才能发送。
+              还没有可用的邮件模板，请到「邮件模板」中创建或选择。
             </p>
           ) : null}
 
@@ -1109,10 +1219,20 @@ export function EmailPage() {
                   <Button
                     size="sm"
                     onClick={() => queueRows(selectedItems)}
-                    disabled={sendMutation.isPending}
+                    disabled={sendMutation.isPending || selectedReadyCount === 0}
                   >
-                    <Send /> 发送选中
+                    <Send /> 发送选中（{selectedReadyCount}）
                   </Button>
+                  {selectedPendingCount > 0 ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={cancelSelected}
+                      disabled={bulkCancelMutation.isPending}
+                    >
+                      取消待发（{selectedPendingCount}）
+                    </Button>
+                  ) : null}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -1185,7 +1305,7 @@ export function EmailPage() {
                     {items.map((item) => {
                       const key = `${item.platform}|${item.user_id}`;
                       const selectable =
-                        item.status === "ready" && Boolean(item.email);
+                        item.status === "ready" || item.status === "pending";
                       return (
                         <TableRow key={key}>
                           <TableCell>
@@ -1257,40 +1377,58 @@ export function EmailPage() {
                             </div>
                           </TableCell>
                           <TableCell className="text-right">
-                            {item.status === "ready" && item.email ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() => queueRows([item])}
-                                disabled={sendMutation.isPending}
-                              >
-                                <Send /> 发送
-                              </Button>
-                            ) : item.status === "pending" && item.recipient_id ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() =>
-                                  cancelMutation.mutate(item.recipient_id as number)
-                                }
-                                disabled={cancelMutation.isPending}
-                              >
-                                取消
-                              </Button>
-                            ) : item.status === "failed" && item.recipient_id ? (
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                onClick={() =>
-                                  retryMutation.mutate(item.recipient_id as number)
-                                }
-                                disabled={retryMutation.isPending}
-                              >
-                                重试
-                              </Button>
-                            ) : (
-                              <span className="text-xs text-muted-foreground">—</span>
-                            )}
+                            <div className="flex justify-end gap-1">
+                              {item.status === "pending" && item.campaign_id &&
+                              (item.campaign_status === "scheduled" ||
+                                item.campaign_status === "sending" ||
+                                item.campaign_status === "paused") ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={campaignActionMutation.isPending}
+                                  onClick={() =>
+                                    campaignActionMutation.mutate({
+                                      campaignId: item.campaign_id as number,
+                                      action: item.campaign_status === "paused" ? "resume" : "pause",
+                                    })
+                                  }
+                                >
+                                  {item.campaign_status === "paused" ? "恢复" : "暂停"}
+                                </Button>
+                              ) : null}
+                              {item.status === "ready" && item.email ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => queueRows([item])}
+                                  disabled={sendMutation.isPending}
+                                >
+                                  <Send /> 发送
+                                </Button>
+                              ) : item.status === "pending" && item.recipient_id ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() =>
+                                    cancelMutation.mutate(item.recipient_id as number)
+                                  }
+                                  disabled={cancelMutation.isPending}
+                                >
+                                  取消
+                                </Button>
+                              ) : item.status === "failed" && item.recipient_id ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => retryItem(item)}
+                                  disabled={retryMutation.isPending}
+                                >
+                                  {item.error_code === "unknown" ? "核实重试" : "重试"}
+                                </Button>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">—</span>
+                              )}
+                            </div>
                           </TableCell>
                         </TableRow>
                       );
@@ -1332,12 +1470,12 @@ export function EmailPage() {
           </Section>
         </div>
         </TabsContent>
-      </Tabs>
 
-      <EmailTemplateDialog
-        open={templateDialogOpen}
-        onOpenChange={setTemplateDialogOpen}
-      />
+        <TabsContent value="templates" className="space-y-6">
+          <EmailTemplatesPanel />
+          {isAdmin ? <EmailSignatureSection /> : null}
+        </TabsContent>
+      </Tabs>
 
       <Dialog open={accountDialogOpen} onOpenChange={setAccountDialogOpen}>
         <DialogContent className="grid max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-3xl">
@@ -1418,6 +1556,31 @@ export function EmailPage() {
                     />
                     <p className="text-xs text-muted-foreground">
                       收件人看到的 From 名称，模板里用 {"{{sender_name}}"}。
+                    </p>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="account-title">职位</Label>
+                    <Input
+                      id="account-title"
+                      value={accountForm.sender_title ?? ""}
+                      onChange={(event) =>
+                        updateAccountForm({ sender_title: event.target.value })
+                      }
+                      placeholder="例如：品牌经理"
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="account-wechat">微信</Label>
+                    <Input
+                      id="account-wechat"
+                      value={accountForm.sender_wechat ?? ""}
+                      onChange={(event) =>
+                        updateAccountForm({ sender_wechat: event.target.value })
+                      }
+                      placeholder="例如：jessi3587"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      模板里用 {"{{sender_wechat}}"}；留空则不展示。
                     </p>
                   </div>
                   <div className="space-y-2 sm:col-span-2">
