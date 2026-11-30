@@ -8976,20 +8976,24 @@ class Database:
         adopted_expr = (
             "EXISTS (SELECT 1 FROM creator_rounds cr "
             "WHERE cr.platform = c.platform AND cr.user_id = c.user_id "
-            "AND cr.status = 'adopted'"
-            + (" AND cr.round_id = ?" if round_id is not None else "")
-            + ")"
+            "AND cr.status = 'adopted')"
         )
-        conditions = [
-            adopted_expr
-            if round_id is not None
-            else f"({adopted_expr} OR e.email IS NOT NULL)",
-            "(COALESCE(NULLIF(TRIM(c.cooperation_status), ''), 'not_contacted') "
-            "= 'not_contacted' OR lr.id IS NOT NULL)",
-        ]
         params: list[Any] = []
+        conditions = []
         if round_id is not None:
+            conditions.append(
+                "EXISTS (SELECT 1 FROM creator_rounds cr "
+                "WHERE cr.platform = c.platform AND cr.user_id = c.user_id "
+                "AND cr.round_id = ?)"
+            )
             params.append(int(round_id))
+        conditions.extend(
+            [
+                f"({adopted_expr} OR e.email IS NOT NULL)",
+                "(COALESCE(NULLIF(TRIM(c.cooperation_status), ''), 'not_contacted') "
+                "= 'not_contacted' OR lr.id IS NOT NULL)",
+            ]
+        )
         if platform:
             conditions.append("c.platform = ?")
             params.append(platform)

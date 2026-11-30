@@ -192,6 +192,9 @@ class EmailAccountDbTests(unittest.TestCase):
         filtered = self.db.email_outbox(platform="xhs", status="not_adopted")
         self.assertEqual(filtered["total"], 1)
         self.assertEqual(filtered["items"][0]["user_id"], "u-pending")
+        by_round = self.db.email_outbox(platform="xhs", round_id=self.round_id)
+        self.assertEqual(by_round["total"], 2)
+        self.assertEqual(by_round["counts"]["not_adopted"], 1)
 
     def test_outbox_status_and_recipient_actions(self) -> None:
         self.db.update_review(

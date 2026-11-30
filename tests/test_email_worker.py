@@ -491,6 +491,28 @@ class EmailWorkerTests(unittest.TestCase):
         )
         self.assertIn("List-Unsubscribe", call["headers"])
 
+    def test_account_template_variables_render(self) -> None:
+        campaign_id = self._campaign(users=[("u1", "one@example.com")])
+        self.db._conn.execute(
+            "UPDATE email_campaigns SET subject = ?, body = ? WHERE id = ?",
+            (
+                "Hi {{account_name}}",
+                "{{account_name}}|{{sender_name}}|{{sender_email}}",
+                campaign_id,
+            ),
+        )
+        self.db._conn.commit()
+        account = self.db.get_email_account(self.account_id)
+        sender = FakeSender()
+        run_once(self.db, sender=sender, now=FIXED_NOW)
+        self.assertEqual(
+            sender.calls[0]["subject"], f"Hi {account['label']}"
+        )
+        self.assertEqual(
+            sender.calls[0]["body"].split("\n")[0],
+            f"{account['label']}|{account['from_name']}|{account['from_email']}",
+        )
+
     def test_worker_lock_is_singleton(self) -> None:
         self.assertTrue(self.db.acquire_email_worker("a", now=FIXED_NOW.isoformat()))
         self.assertFalse(

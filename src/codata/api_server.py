@@ -3299,7 +3299,7 @@ async def upload_email_signature_logo(
         try:
             old_path.relative_to(root)
             old_path.unlink(missing_ok=True)
-        except ValueError:
+        except (OSError, ValueError):
             pass
     db.audit(
         admin["id"],
@@ -3323,7 +3323,7 @@ def delete_email_signature_logo(
         try:
             path.relative_to(_email_asset_root())
             path.unlink(missing_ok=True)
-        except ValueError:
+        except (OSError, ValueError):
             pass
     db.audit(admin["id"], "email.signature_logo_deleted", "email_signature:1")
     return _signature_payload(row, admin)
