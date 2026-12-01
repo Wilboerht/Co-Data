@@ -77,7 +77,12 @@ class Pipeline:
                 "provider": provider.provider_id,
             }
         search_calls = max(0, keyword_count) * max(1, pages)
-        user_calls = max_creators if max_creators is not None else search_calls * 10
+        page_size = max(1, int(getattr(provider, "search_page_size", 10) or 10))
+        user_calls = (
+            max_creators
+            if max_creators is not None
+            else search_calls * page_size
+        )
         total_calls = search_calls + max(0, user_calls)
         return {
             "search_calls": search_calls,
@@ -177,7 +182,11 @@ class Pipeline:
         if requested not in {"auto", "cheapest", "default"}:
             option = registry.resolve(platform, requested)
             return [build_provider(self.settings, option, platform)]
-        options = [option for option in registry.options(platform) if option.ready]
+        options = [
+            option
+            for option in registry.options(platform)
+            if option.ready and option.auto_eligible
+        ]
         options.sort(
             key=lambda option: (
                 option.search.price.tokens(registry.usd_cny, registry.token_cny),
@@ -205,6 +214,7 @@ class Pipeline:
         pages = int(round_row.get("pages") or 1)
         max_creators = round_row.get("max_creators")
         max_creators = int(max_creators) if max_creators else None
+        previous_creators = int(self.db.round_summary(round_id).get("creators") or 0)
 
         candidates = self._provider_candidates(platform, requested)
         if requested in {"auto", "cheapest", "default"} and len(candidates) > 1:
@@ -385,7 +395,8 @@ class Pipeline:
             self.db.update_job(job_id, progress_done=done)
 
         self._check_active(job_id)
-        snapshot_updated = search_failures == 0
+        empty_snapshot = not pending_hits and previous_creators > 0
+        snapshot_updated = search_failures == 0 and not empty_snapshot
         if snapshot_updated:
             self.db.prune_snapshot_creators(round_id, job_id)
             rows = self.db.refresh_creator_rounds(round_id, run_id=job_id)
@@ -414,14 +425,14 @@ class Pipeline:
         self._check_active(job_id)
         round_cost = self.db.sum_round_cost(round_id)
         job_cost = self.db.sum_job_cost(job_id)
-        if not failures:
+        if not failures and not empty_snapshot:
             stage = "完成"
+        elif empty_snapshot:
+            stage = "完成（本次无搜索结果，已保留上一快照）"
         elif not snapshot_updated:
-            stage = f"完成（搜索失败 {search_failures} 次，保留上一快照）"
+            stage = f"完成（搜索失败 {search_failures} 次，已保留上一快照）"
         else:
             stage = f"完成（失败 {failures} 次）"
-        if snapshot_updated:
-            self.db.update_round(round_id, latest_run_id=job_id)
         if not self.db.finish_job(
             job_id,
             round_id,
@@ -433,10 +444,14 @@ class Pipeline:
             finished_at=utc_now(),
         ):
             raise JobCancelled("任务已取消")
-        self.db.update_round(
-            round_id,
-            provider=provider.provider_id if requested not in {"auto", "cheapest", "default"} else requested,
-        )
+        updates: dict[str, Any] = {
+            "provider": provider.provider_id
+            if requested not in {"auto", "cheapest", "default"}
+            else requested,
+        }
+        if snapshot_updated:
+            updates["latest_run_id"] = job_id
+        self.db.update_round(round_id, **updates)
 
         summary = {
             "round_id": round_id,

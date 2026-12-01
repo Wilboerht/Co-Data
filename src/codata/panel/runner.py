@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -10,7 +11,7 @@ import time
 from ..config import PROJECT_ROOT, Settings
 from ..db import Database
 from ..normalize import utc_now
-from ..processes import process_matches
+from ..processes import pid_alive, process_matches
 
 
 def _mark_start_failure(
@@ -114,7 +115,19 @@ def terminate_job_process(
                 timeout=10,
             )
             return result.returncode == 0
-        os.kill(int(pid), 15)
-        return True
+        os.kill(int(pid), signal.SIGTERM)
+        for _ in range(20):
+            if not pid_alive(int(pid)):
+                return True
+            time.sleep(0.5)
+        try:
+            os.kill(int(pid), signal.SIGKILL)
+        except OSError:
+            return not pid_alive(int(pid))
+        for _ in range(10):
+            if not pid_alive(int(pid)):
+                return True
+            time.sleep(0.5)
+        return not pid_alive(int(pid))
     except Exception:
         return False

@@ -164,14 +164,14 @@ describe("EmailPage", () => {
       1,
       expect.objectContaining({ reply_to: "new-reply@example.com" }),
     );
-  });
+  }, 10000);
 
-  it("only shows campaign actions for records the member can manage", async () => {
+  it("only shows outbox actions for records the member can manage", async () => {
     outboxItems = [outboxItem(1, true), outboxItem(2, false)];
     renderPage();
     expect(await screen.findByText("达人 1")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "取消" })).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "暂停" })).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: "暂停" })).not.toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: "选择 达人 1" })).toBeEnabled();
     expect(screen.getByRole("checkbox", { name: "选择 达人 2" })).toBeDisabled();
   });

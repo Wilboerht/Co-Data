@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ExternalLink, Link2, LoaderCircle, MoreHorizontal } from "lucide-react";
 import { toast } from "sonner";
@@ -145,9 +145,13 @@ export function LeadSheet({
   const [fetchProfile, setFetchProfile] = useState(true);
   const [verifyResult, setVerifyResult] = useState<LeadVerifyResult | null>(null);
   const [mismatchResult, setMismatchResult] = useState<IdentityMismatch | null>(null);
+  const dirtyRef = useRef(false);
+  const syncedLeadIdRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!lead) return;
+    const isNewLead = syncedLeadIdRef.current !== lead.id;
+    if (!isNewLead && dirtyRef.current) return;
     setAccountId(lead.account_id || "");
     setPlatformHandle(lead.platform_handle || "");
     setProfileUrl(lead.profile_url || "");
@@ -155,6 +159,7 @@ export function LeadSheet({
     setPlatform(lead.platform || "xhs");
     setSourceRoundId(lead.source_round_id ? String(lead.source_round_id) : "none");
     setVerifyResult(null);
+    syncedLeadIdRef.current = lead.id;
   }, [
     lead?.id,
     lead?.account_id,
@@ -188,7 +193,7 @@ export function LeadSheet({
   const providerReady = Boolean(selectedProvider?.ready);
   const providerCostTokens = selectedProvider?.user_cost_tokens ?? 0;
   const needsHandleResolution =
-    platform === "xhs" &&
+    (platform === "xhs" || platform === "douyin") &&
     !accountId.trim() &&
     !profileUrl.trim() &&
     Boolean(platformHandle.trim());
@@ -206,6 +211,7 @@ export function LeadSheet({
     !profileUrl.trim() &&
     Boolean(platformHandle.trim()) &&
     platform !== "xhs" &&
+    platform !== "douyin" &&
     platform !== "instagram" &&
     platform !== "zhihu";
   const providerLabel =
@@ -402,6 +408,7 @@ export function LeadSheet({
       platformHandle !== (lead?.platform_handle || "") ||
       profileUrl !== (lead?.profile_url || "") ||
       sourceRoundId !== (lead?.source_round_id ? String(lead.source_round_id) : "none"));
+  dirtyRef.current = dirty;
   useUnsavedGuard(dirty, "有未保存的线索修改，确定离开当前页面？");
 
   const canIdentify = Boolean(
@@ -463,6 +470,9 @@ export function LeadSheet({
   })();
 
   const profileHref = assumeHttpUrl(profileUrl);
+  const verifiedProfileHref = verifyResult?.resolved_profile_url
+    ? assumeHttpUrl(verifyResult.resolved_profile_url)
+    : null;
 
   const footerHint = !lead
     ? "正在加载线索…"
@@ -757,9 +767,9 @@ export function LeadSheet({
                             <p className="text-muted-foreground">{verifyResult.note}</p>
                           ) : null}
                           <div className="flex flex-wrap items-center gap-2">
-                            {verifyResult.resolved_profile_url ? (
+                            {verifiedProfileHref ? (
                               <a
-                                href={assumeHttpUrl(verifyResult.resolved_profile_url) || verifyResult.resolved_profile_url}
+                                href={verifiedProfileHref}
                                 target="_blank"
                                 rel="noreferrer"
                                 className="text-primary underline-offset-4 hover:underline"

@@ -34,6 +34,7 @@ export function ChangePasswordRequiredPage() {
       toast.success("密码已更新");
     } catch (err) {
       setError(err instanceof Error ? err.message : "修改失败");
+    } finally {
       setSubmitting(false);
     }
   };

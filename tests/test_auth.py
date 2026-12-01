@@ -274,12 +274,12 @@ class AuthApiTests(unittest.TestCase):
         lead_export = self.client.get("/api/leads/export?format=csv")
         self.assertEqual(lead_export.status_code, 200)
         lead_header = lead_export.content.decode("utf-8-sig").splitlines()[0]
-        self.assertNotIn("来源轮次", lead_header)
-        self.assertNotIn("匹配轮次", lead_header)
+        self.assertIn("来源轮次", lead_header)
+        self.assertIn("匹配轮次", lead_header)
         creators_export = self.client.get("/api/creators/export?format=csv")
         self.assertEqual(creators_export.status_code, 200)
         creators_header = creators_export.content.decode("utf-8-sig").splitlines()[0]
-        self.assertNotIn("数据轮次", creators_header)
+        self.assertIn("数据轮次", creators_header)
         denied_convert = self.client.post(
             f"/api/leads/{lead_id}/convert",
             json={},

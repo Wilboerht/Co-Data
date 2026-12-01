@@ -93,6 +93,7 @@ class PlatformProviderRuntime:
     search: Endpoint
     user: Endpoint
     enabled: bool = True
+    auto_eligible: bool = True
 
     @property
     def ready(self) -> bool:
@@ -134,7 +135,7 @@ class Registry:
         options = [
             option
             for option in self.options(platform_code)
-            if not require_ready or option.ready
+            if option.auto_eligible and (not require_ready or option.ready)
         ]
         if not options:
             return None
@@ -152,7 +153,7 @@ class Registry:
         options = [
             option
             for option in self.options(platform_code)
-            if not require_ready or option.ready
+            if option.auto_eligible and (not require_ready or option.ready)
         ]
         if not options:
             return None
@@ -367,6 +368,11 @@ def load_registry(
             if isinstance(configured, list):
                 allowed = tuple(str(value).strip().lower() for value in configured if str(value).strip())
         if base_url:
+            if not allowed:
+                raise PlatformConfigError(
+                    f"provider {provider_id} 配置了 base_url 但缺少 allowed_hosts；"
+                    "为避免密钥被发送到任意主机，已拒绝启动"
+                )
             try:
                 validate_provider_host(base_url, allowed)
             except PlatformConfigError as exc:
@@ -445,6 +451,7 @@ def load_registry(
                     ),
                 ),
                 enabled=_as_bool(endpoint_data.get("enabled", True)),
+                auto_eligible=_as_bool(endpoint_data.get("auto_eligible", True)),
             )
         default_provider = str(item.get("default_provider") or "cheapest").strip().lower()
         if default_provider not in {"auto", "cheapest", "default"} and default_provider not in providers_for_platform:

@@ -358,6 +358,12 @@ export function CreatorsPage() {
     }
   }, [roundFilter, rounds]);
 
+  useEffect(() => {
+    if (roundFilter === null) return;
+    const target = rounds.find((item) => item.id === roundFilter);
+    if (target?.platform) setPlatform(target.platform);
+  }, [roundFilter, rounds]);
+
   const currentParams = new URLSearchParams();
   if (roundFilter !== null) currentParams.set("round", String(roundFilter));
   if (platform) currentParams.set("platform", platform);
@@ -985,7 +991,12 @@ export function CreatorsPage() {
                     keywords: [round.platform, String(round.id)],
                   })),
                 ]}
-                onChange={(value) => setRoundFilter(value === "all" ? null : Number(value))}
+                onChange={(value) => {
+                  const nextRound = value === "all" ? null : Number(value);
+                  setRoundFilter(nextRound);
+                  const target = rounds.find((item) => item.id === nextRound);
+                  setPlatform(target?.platform ?? "");
+                }}
                 placeholder="全部轮次"
                 searchPlaceholder="搜索轮次…"
                 emptyText="没有匹配的轮次"

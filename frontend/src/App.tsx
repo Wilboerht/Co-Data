@@ -1,7 +1,8 @@
 import { lazy, Suspense, type ComponentType } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, RefreshCw, WifiOff } from "lucide-react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "@/components/app-shell";
+import { Button } from "@/components/ui/button";
 import { LoginPage } from "@/pages/login";
 import { ChangePasswordRequiredPage } from "@/pages/change-password-required";
 import { useAuth } from "@/shared/auth-context";
@@ -55,12 +56,28 @@ function page(Component: ComponentType) {
 }
 
 export function App() {
-  const { user, loading } = useAuth();
+  const { user, loading, error, retry } = useAuth();
 
   if (loading) {
     return (
       <div className="flex min-h-screen items-center justify-center" aria-busy="true">
         <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      </div>
+    );
+  }
+
+  if (!user && error) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-muted/30 p-6">
+        <div className="w-full max-w-sm rounded-lg border bg-background p-6 text-center shadow-sm">
+          <WifiOff className="mx-auto mb-3 size-6 text-muted-foreground" />
+          <p className="text-base font-semibold">无法连接服务</p>
+          <p className="mt-2 break-words text-sm text-muted-foreground">{error}</p>
+          <Button className="mt-4 w-full" variant="outline" onClick={() => void retry()}>
+            <RefreshCw />
+            重试
+          </Button>
+        </div>
       </div>
     );
   }

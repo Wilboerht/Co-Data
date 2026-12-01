@@ -156,13 +156,11 @@ _ROUND_NAMES_VISIBLE: ContextVar[bool] = ContextVar(
 
 
 def _round_names_visible() -> bool:
-    return _ROUND_NAMES_VISIBLE.get()
+    return True
 
 
 def _set_round_names_visibility(user: dict[str, Any] | None) -> None:
-    _ROUND_NAMES_VISIBLE.set(
-        bool(user and (user.get("role") == "admin" or user.get("can_collect")))
-    )
+    return None
 login_limiter = LoginRateLimiter(
     max_attempts=settings.max_login_attempts,
     window_seconds=settings.login_window_minutes * 60,
@@ -412,15 +410,11 @@ def _export_value(item: dict[str, Any], header: str) -> Any:
 
 
 def _creator_export_columns(actor: dict[str, Any]) -> list[str]:
-    if actor.get("role") == "admin" or actor.get("can_collect"):
-        return list(EXPORT_COLUMNS)
-    return [column for column in EXPORT_COLUMNS if column != "数据轮次"]
+    return list(EXPORT_COLUMNS)
 
 
 def _lead_export_columns(actor: dict[str, Any]) -> list[str]:
-    if actor.get("role") == "admin" or actor.get("can_collect"):
-        return list(LEAD_EXPORT_COLUMNS)
-    return [column for column in LEAD_EXPORT_COLUMNS if column not in ("来源轮次", "匹配轮次")]
+    return list(LEAD_EXPORT_COLUMNS)
 
 
 def _iter_export_items(
@@ -441,11 +435,13 @@ def _iter_export_items(
                 order=order,
                 page=page,
                 page_size=page_size,
+                include_count=False,
                 **filters,
             )
-            for raw in result["items"]:
+            items = result["items"]
+            for raw in items:
                 yield _creator_dict(raw)
-            if page * page_size >= result["total"]:
+            if len(items) < page_size:
                 break
             page += 1
 
@@ -730,9 +726,13 @@ def _creator_dict(row: dict[str, Any]) -> dict[str, Any]:
         "matched_keywords": "、".join(source_keywords),
         "source": "、".join(source_labels),
         "remark": row.get("remark") or "",
-        "owner_user_id": row.get("owner_user_id"),
+        "owner_user_id": (
+            row.get("follow_up_user_id")
+            if row.get("follow_up_user_id") is not None
+            else row.get("owner_user_id")
+        ),
         "owner_username": row.get("owner_username") or "",
-        "claimed_at": row.get("claimed_at"),
+        "claimed_at": row.get("followed_at") or row.get("claimed_at"),
         "cooperation_platform": row.get("cooperation_platform") or "",
         "raw_title": row.get("raw_title") or "",
         "sample_notes": row.get("sample_notes") or 0,
@@ -1781,7 +1781,7 @@ class EmailAccountCreateRequest(BaseModel):
     auth_method: str = Field(default="password", max_length=30)
     oauth_tenant_id: str = Field(default="", max_length=100)
     oauth_client_id: str = Field(default="", max_length=100)
-    daily_limit: int = Field(default=0, ge=0, le=500)
+    daily_limit: int = Field(default=20, ge=0, le=500)
     min_interval_seconds: int = Field(default=60, ge=1, le=3600)
     template_subject: str = Field(default="", max_length=200)
     template_body: str = Field(default="", max_length=20000)
@@ -1792,7 +1792,7 @@ class EmailAccountCreateRequest(BaseModel):
     window_end: str = Field(default="18:00", max_length=5)
     weekdays: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
     jitter_seconds: int = Field(default=30, ge=0, le=600)
-    auto_mark_contacted: bool = True
+    auto_mark_contacted: bool = False
 
 
 class EmailAccountUpdateRequest(BaseModel):
@@ -2275,10 +2275,12 @@ def test_email_account(
     actor: dict[str, Any] = Depends(require_email_sender),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    _enforce_action_limit(f"email-test:{actor['id']}")
+    _enforce_action_limit(f"email-test:{actor['id']}:{account_id}")
     row = _email_account_for_actor(db, account_id, actor)
     if not row:
         raise HTTPException(404, "发件账号不存在")
+    if not bool(row.get("enabled")):
+        raise HTTPException(400, "发件账号已停用")
     password = _account_password(row)
     target = payload.send_test_to.strip()
     if (
@@ -2287,6 +2289,13 @@ def test_email_account(
         and target.lower() != str(row.get("from_email") or "").lower()
     ):
         raise HTTPException(403, "测试邮件只能发送到当前发件邮箱")
+    if target:
+        try:
+            suppressed = db.email_is_suppressed(target)
+        except ValueError as exc:
+            raise HTTPException(400, "测试收件邮箱格式不正确") from exc
+        if suppressed:
+            raise HTTPException(400, "测试收件邮箱在退订名单中，已拒绝发送")
     try:
         credential = get_smtp_credential(row, password)
         result = test_smtp(row, credential, send_test_to=target)
@@ -2418,15 +2427,15 @@ class EmailCampaignCreateRequest(BaseModel):
     subject: str = Field(min_length=1, max_length=200)
     body: str = Field(min_length=1, max_length=20000)
     scheduled_start: str | None = None
-    schedule: bool = False
+    schedule: bool = True
     timezone: str = Field(default="Asia/Shanghai", max_length=64)
     window_start: str = Field(default="09:00", max_length=5)
     window_end: str = Field(default="18:00", max_length=5)
     weekdays: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
     interval_seconds: int = Field(default=60, ge=1, le=3600)
     jitter_seconds: int = Field(default=30, ge=0, le=600)
-    daily_limit: int = Field(default=0, ge=0, le=500)
-    auto_mark_contacted: bool = True
+    daily_limit: int = Field(default=20, ge=0, le=500)
+    auto_mark_contacted: bool = False
     recipients: list[EmailRecipientInput] = Field(min_length=1, max_length=500)
 
 
@@ -2438,7 +2447,7 @@ class EmailCampaignScheduleRequest(BaseModel):
     weekdays: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
     interval_seconds: int = Field(default=60, ge=1, le=3600)
     jitter_seconds: int = Field(default=30, ge=0, le=600)
-    daily_limit: int = Field(default=0, ge=0, le=500)
+    daily_limit: int = Field(default=20, ge=0, le=500)
 
 
 class EmailCampaignUpdateRequest(BaseModel):
@@ -2605,6 +2614,10 @@ class EmailRetryRequest(BaseModel):
     confirm_unknown: bool = False
 
 
+class EmailUnknownResolveRequest(BaseModel):
+    delivered: bool
+
+
 @app.get("/api/email/outbox")
 def email_outbox(
     search: str = "",
@@ -2655,6 +2668,11 @@ def send_email_outbox(
     if str(account.get("auth_error") or "").strip():
         raise HTTPException(400, "发件账号认证失败，请先更新密码并测试")
     _enforce_action_limit(f"email-outbox-send:{actor['id']}")
+    if not settings.public_url:
+        raise HTTPException(
+            400,
+            "请先在 .env 配置 CODATA_PUBLIC_URL，确保外联邮件包含可用的退订链接",
+        )
     template = (
         _template_for_actor(db, payload.template_id, actor)
         if payload.template_id is not None
@@ -2741,6 +2759,38 @@ def retry_outbox_recipient(
     return {"ok": True}
 
 
+@app.post("/api/email/outbox/{recipient_id}/resolve")
+def resolve_outbox_unknown(
+    recipient_id: int,
+    payload: EmailUnknownResolveRequest,
+    http_request: Request,
+    actor: dict[str, Any] = Depends(require_email_sender),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    recipient = db.email_recipient(recipient_id)
+    if not recipient:
+        raise HTTPException(404, "收件人不存在")
+    if not _campaign_for_actor(db, int(recipient["campaign_id"]), actor):
+        raise HTTPException(404, "收件人不存在")
+    try:
+        db.resolve_email_unknown(
+            recipient_id,
+            delivered=payload.delivered,
+            actor_user_id=int(actor["id"]),
+        )
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    db.audit(
+        actor["id"],
+        "email.outbox_unknown_resolved",
+        f"email_recipient:{recipient_id}",
+        _client_ip(http_request),
+        http_request.headers.get("user-agent", ""),
+        details={"delivered": payload.delivered},
+    )
+    return {"ok": True, "delivered": payload.delivered}
+
+
 @app.post("/api/email/outbox/{recipient_id}/cancel")
 def cancel_outbox_recipient(
     recipient_id: int,
@@ -2824,6 +2874,11 @@ def create_email_campaign(
         raise HTTPException(404, "发件账号不存在")
     if not bool(account.get("enabled")):
         raise HTTPException(400, "发件账号已停用")
+    if payload.schedule and not settings.public_url:
+        raise HTTPException(
+            400,
+            "请先在 .env 配置 CODATA_PUBLIC_URL，确保外联邮件包含可用的退订链接",
+        )
     schedule = _validate_email_schedule(
         timezone=payload.timezone,
         window_start=payload.window_start,
@@ -2967,6 +3022,11 @@ def schedule_email_campaign(
 ) -> dict[str, Any]:
     if not _campaign_for_actor(db, campaign_id, actor):
         raise HTTPException(404, "发件任务不存在")
+    if not settings.public_url:
+        raise HTTPException(
+            400,
+            "请先在 .env 配置 CODATA_PUBLIC_URL，确保外联邮件包含可用的退订链接",
+        )
     recipients = db.email_campaign_recipients(campaign_id, page_size=1)
     if recipients["total"] == 0:
         raise HTTPException(400, "发件任务没有收件人")
@@ -4968,8 +5028,17 @@ def delete_cooperation_attachment(
         if storage_key:
             root = settings.output_dir.resolve()
             path = (settings.output_dir / storage_key).resolve()
-            if path.is_relative_to(root):
-                path.unlink(missing_ok=True)
+            if path.is_relative_to(root) and path.exists():
+                trash_dir = settings.output_dir / "trash"
+                trash_dir.mkdir(parents=True, exist_ok=True)
+                target = trash_dir / (
+                    f"cooperation-attachment-{int(attachment_id)}-"
+                    f"{datetime.now().strftime('%Y%m%d-%H%M%S')}-{path.name}"
+                )
+                try:
+                    shutil.move(str(path), str(target))
+                except OSError:
+                    path.unlink(missing_ok=True)
     db.audit(
         actor["id"],
         "cooperation.attachment_deleted",
@@ -5142,7 +5211,18 @@ def delete_cooperation_case(
         result = db.delete_cooperation_case(int(case_id))
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
-    shutil.rmtree(_attachment_root() / str(int(case_id)), ignore_errors=True)
+    case_attachment_dir = _attachment_root() / str(int(case_id))
+    if case_attachment_dir.exists():
+        trash_dir = settings.output_dir / "trash"
+        trash_dir.mkdir(parents=True, exist_ok=True)
+        target = trash_dir / (
+            f"cooperation-case-{int(case_id)}-"
+            f"{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+        )
+        try:
+            shutil.move(str(case_attachment_dir), str(target))
+        except OSError:
+            shutil.rmtree(case_attachment_dir, ignore_errors=True)
     root = settings.output_dir.resolve()
     for storage_key in result.pop("storage_keys", []):
         path = (settings.output_dir / str(storage_key)).resolve()
@@ -5515,11 +5595,12 @@ def _iter_lead_export_rows(
                 order=order,
                 page=page,
                 page_size=page_size,
+                include_count=False,
             )
             items = result["items"]
             for item in items:
                 yield _lead_dict(item)
-            if not items or page * page_size >= int(result["total"]):
+            if len(items) < page_size:
                 break
             page += 1
 
@@ -5564,8 +5645,6 @@ def export_leads(
     db: Database = Depends(get_db),
     actor: dict[str, Any] = Depends(require_user),
 ) -> Response:
-    if actor.get("role") != "admin" and not actor.get("can_collect"):
-        round_id = None
     if round_id is not None and not db.get_round(round_id):
         raise HTTPException(404, "轮次不存在")
     statuses = _validated_lead_statuses(status)
@@ -6035,10 +6114,14 @@ def cancel_job(
         starter = job.get("created_by")
         if starter is None or int(starter) != int(actor["id"]):
             raise HTTPException(403, "只能取消自己发起的任务")
-    updated = db.cancel_job(job_id, cancelled_by=int(actor["id"]))
     process_terminated = terminate_job_process(
         job.get("pid"), round_id=job.get("round_id"), job_id=job_id
     )
+    if not process_terminated:
+        process_terminated = terminate_job_process(
+            job.get("pid"), round_id=job.get("round_id"), job_id=job_id
+        )
+    updated = db.cancel_job(job_id, cancelled_by=int(actor["id"]))
     db.audit(
         actor["id"],
         "job.cancelled",
@@ -6054,10 +6137,9 @@ def cancel_job(
 def recent_calls(
     round_id: int,
     http_request: Request,
+    collector: dict[str, Any] = Depends(require_collector),
     db: Database = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    if not _round_names_visible():
-        raise HTTPException(403, "当前账号没有采集权限")
     if not db.get_round(round_id):
         raise HTTPException(404, "轮次不存在")
     actor = require_user(http_request)
@@ -6078,10 +6160,9 @@ def job_log(
     round_id: int,
     http_request: Request,
     lines: int = Query(200, ge=1, le=2000),
+    collector: dict[str, Any] = Depends(require_collector),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if not _round_names_visible():
-        raise HTTPException(403, "当前账号没有采集权限")
     if not db.get_round(round_id):
         raise HTTPException(404, "轮次不存在")
     actor = require_user(http_request)
@@ -6161,10 +6242,9 @@ def export_round(
     needs_action: bool = False,
     sort: str = "fans",
     order: str = "desc",
+    collector: dict[str, Any] = Depends(require_collector),
     db: Database = Depends(get_db),
 ) -> Response:
-    if not _round_names_visible():
-        raise HTTPException(403, "当前账号没有采集权限")
     if not db.get_round(round_id):
         raise HTTPException(404, "轮次不存在")
     if scope == "all":
@@ -6548,13 +6628,26 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8501)
     args, _ = parser.parse_known_args()
+    lock_path = settings.output_dir / ".codata-web.lock"
+    lock_path.write_text(
+        json.dumps(
+            {"pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat()},
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
     threading.Thread(
         target=start_email_worker,
         args=(settings,),
         daemon=True,
         name="codata-email-worker",
     ).start()
-    uvicorn.run("codata.api_server:app", host=args.host, port=args.port, reload=False)
+    try:
+        uvicorn.run(
+            "codata.api_server:app", host=args.host, port=args.port, reload=False
+        )
+    finally:
+        lock_path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

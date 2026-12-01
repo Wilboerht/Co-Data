@@ -8,6 +8,8 @@ import os
 import shutil
 import sqlite3
 import sys
+import uuid
+from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
 
@@ -19,6 +21,7 @@ from .email_crypto import default_key_path, key_fingerprint, load_key
 from .lead_identity import verify_lead_identity
 from .matching import backfill_matches
 from .platforms import load_registry
+from .processes import pid_alive
 from .provider_audit import call_provider, provider_call_cost
 from .providers import build_provider
 
@@ -276,58 +279,69 @@ def _backup(
     *,
     project_root: Path = PROJECT_ROOT,
     runtime_env: Path | None = None,
+    include_raw: bool = True,
 ) -> None:
     base = Path(out_dir).expanduser() if out_dir else settings.output_dir / "backups"
     if not base.is_absolute():
         base = project_root / base
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    target = base / f"codata-{stamp}"
-    target.mkdir(parents=True, exist_ok=True)
-    staged = db.backup("manual")
-    shutil.copy2(staged, target / "codata.sqlite")
-    staged.unlink(missing_ok=True)
-    copied = ["codata.sqlite"]
-    env_path = project_root / ".env"
-    if env_path.is_file():
-        shutil.copy2(env_path, target / ".env")
-        copied.append(".env")
-    runtime = runtime_env if runtime_env is not None else runtime_env_path()
-    if runtime.is_file() and runtime.resolve() != env_path.resolve():
-        shutil.copy2(runtime, target / "runtime.env")
-        copied.append("runtime.env")
-    attachments = settings.output_dir / "cooperation_attachments"
-    if attachments.is_dir():
-        shutil.copytree(
-            attachments, target / "cooperation_attachments", dirs_exist_ok=True
+    base.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+    target = base / f"codata-{stamp}-{uuid.uuid4().hex[:6]}"
+    staging = base / f".codata-tmp-{uuid.uuid4().hex}"
+    staging.mkdir(parents=True, exist_ok=False)
+    copied: list[str] = []
+    try:
+        staged = db.backup("manual")
+        shutil.copy2(staged, staging / "codata.sqlite")
+        staged.unlink(missing_ok=True)
+        copied.append("codata.sqlite")
+        env_path = project_root / ".env"
+        if env_path.is_file():
+            shutil.copy2(env_path, staging / ".env")
+            copied.append(".env")
+        runtime = runtime_env if runtime_env is not None else runtime_env_path()
+        if runtime.is_file() and runtime.resolve() != env_path.resolve():
+            shutil.copy2(runtime, staging / "runtime.env")
+            copied.append("runtime.env")
+        for name in ("cooperation_attachments", "email_assets"):
+            source = settings.output_dir / name
+            if source.is_dir():
+                shutil.copytree(source, staging / name, dirs_exist_ok=True)
+                copied.append(name)
+        if include_raw:
+            raw = settings.output_dir / "raw"
+            if raw.is_dir():
+                shutil.copytree(raw, staging / "raw", dirs_exist_ok=True)
+                copied.append("raw")
+        files = []
+        for path in sorted(staging.rglob("*")):
+            if not path.is_file() or path.name == "manifest.json":
+                continue
+            files.append(
+                {
+                    "path": path.relative_to(staging).as_posix(),
+                    "sha256": _sha256(path),
+                    "bytes": path.stat().st_size,
+                }
+            )
+        manifest = {
+            "format": 2,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+            "schema_version": int(
+                db._conn.execute("PRAGMA user_version").fetchone()[0]
+            ),
+            "email_key_fingerprint": key_fingerprint(),
+            "includes_raw": bool(include_raw and (settings.output_dir / "raw").is_dir()),
+            "files": files,
+        }
+        (staging / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        copied.append("cooperation_attachments")
-    email_assets = settings.output_dir / "email_assets"
-    if email_assets.is_dir():
-        shutil.copytree(
-            email_assets, target / "email_assets", dirs_exist_ok=True
-        )
-        copied.append("email_assets")
-    files = []
-    for path in sorted(target.rglob("*")):
-        if not path.is_file() or path.name == "manifest.json":
-            continue
-        files.append(
-            {
-                "path": path.relative_to(target).as_posix(),
-                "sha256": _sha256(path),
-                "bytes": path.stat().st_size,
-            }
-        )
-    manifest = {
-        "created_at": datetime.now().isoformat(timespec="seconds"),
-        "schema_version": int(db._conn.execute("PRAGMA user_version").fetchone()[0]),
-        "email_key_fingerprint": key_fingerprint(),
-        "files": files,
-    }
-    (target / "manifest.json").write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    _secure_backup_tree(target)
+        _secure_backup_tree(staging)
+        os.replace(staging, target)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     print(f"备份完成: {target}")
     print(f"包含: {', '.join(copied)}")
     report = _verify_backup(target)
@@ -336,6 +350,7 @@ def _backup(
     else:
         for error in report["errors"]:
             print(f"备份校验失败: {error}", file=sys.stderr)
+        raise SystemExit(1)
 
 
 def _restore(
@@ -365,6 +380,17 @@ def _restore(
         return
     if not yes:
         raise SystemExit("恢复会覆盖当前数据库、env、合作附件和邮件签名资源；确认后加 --yes")
+    lock_path = settings.output_dir / ".codata-web.lock"
+    if lock_path.is_file():
+        try:
+            lock = json.loads(lock_path.read_text(encoding="utf-8"))
+            pid = int(lock.get("pid") or 0)
+        except (OSError, ValueError, TypeError):
+            pid = 0
+        if pid and pid_alive(pid):
+            raise SystemExit(
+                "检测到面板仍在运行（data/.codata-web.lock），请先停止服务再恢复"
+            )
     runtime_env = runtime_env if runtime_env is not None else runtime_env_path()
     try:
         with Database(settings.output_dir) as db:
@@ -372,37 +398,134 @@ def _restore(
     except Exception as exc:
         print(f"提示: 当前数据库无法备份（{exc}），继续恢复")
     target_db = settings.output_dir / "codata.sqlite"
-    for suffix in ("-wal", "-shm", "-journal"):
-        (settings.output_dir / f"codata.sqlite{suffix}").unlink(missing_ok=True)
+    temp_db = target_db.with_name(
+        f"codata.sqlite.restore-tmp-{uuid.uuid4().hex[:8]}"
+    )
     try:
-        shutil.copy2(source_dir / "codata.sqlite", target_db)
-    except OSError as exc:
-        raise SystemExit(f"无法覆盖数据库（面板可能仍在运行）: {exc}") from exc
-    env_src = source_dir / ".env"
-    if env_src.is_file():
-        shutil.copy2(env_src, project_root / ".env")
-        print(f"已恢复: {project_root / '.env'}")
-    runtime_src = source_dir / "runtime.env"
-    if runtime_src.is_file():
-        runtime_env.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(runtime_src, runtime_env)
-        print(f"已恢复: {runtime_env}")
-    attachments_src = source_dir / "cooperation_attachments"
-    if attachments_src.is_dir():
-        attachments_target = settings.output_dir / "cooperation_attachments"
-        shutil.rmtree(attachments_target, ignore_errors=True)
-        shutil.copytree(attachments_src, attachments_target)
-        print(f"已恢复: {attachments_target}")
-    assets_src = source_dir / "email_assets"
-    if assets_src.is_dir():
-        assets_target = settings.output_dir / "email_assets"
-        shutil.rmtree(assets_target, ignore_errors=True)
-        shutil.copytree(assets_src, assets_target)
-        print(f"已恢复: {assets_target}")
+        shutil.copy2(source_dir / "codata.sqlite", temp_db)
+        ok, detail, _schema = _db_integrity(temp_db)
+        if not ok:
+            raise SystemExit(f"待恢复数据库完整性检查失败: {detail}")
+    except Exception:
+        temp_db.unlink(missing_ok=True)
+        raise
+    staged: list[tuple[Path, Path, Path | None]] = []
+    try:
+        def stage_dir(name: str) -> None:
+            src = source_dir / name
+            if not src.is_dir():
+                return
+            dst = settings.output_dir / name
+            tmp = settings.output_dir / f".{name}.restore-tmp-{uuid.uuid4().hex[:8]}"
+            if tmp.exists():
+                shutil.rmtree(tmp, ignore_errors=True)
+            shutil.copytree(src, tmp)
+            old = settings.output_dir / f".{name}.restore-old-{uuid.uuid4().hex[:8]}"
+            if dst.exists():
+                os.replace(dst, old)
+            os.replace(tmp, dst)
+            staged.append((dst, old, None))
+            print(f"已恢复: {dst}")
+
+        stage_dir("cooperation_attachments")
+        stage_dir("email_assets")
+        env_src = source_dir / ".env"
+        if env_src.is_file():
+            env_tmp = project_root / f".env.restore-tmp-{uuid.uuid4().hex[:8]}"
+            env_old = project_root / f".env.restore-old-{uuid.uuid4().hex[:8]}"
+            shutil.copy2(env_src, env_tmp)
+            if (project_root / ".env").exists():
+                os.replace(project_root / ".env", env_old)
+            os.replace(env_tmp, project_root / ".env")
+            staged.append((project_root / ".env", env_old, None))
+            print(f"已恢复: {project_root / '.env'}")
+        runtime_src = source_dir / "runtime.env"
+        if runtime_src.is_file():
+            runtime_env.parent.mkdir(parents=True, exist_ok=True)
+            runtime_tmp = runtime_env.with_name(f".runtime.restore-tmp-{uuid.uuid4().hex[:8]}")
+            runtime_old = runtime_env.with_name(f".runtime.restore-old-{uuid.uuid4().hex[:8]}")
+            shutil.copy2(runtime_src, runtime_tmp)
+            if runtime_env.exists():
+                os.replace(runtime_env, runtime_old)
+            os.replace(runtime_tmp, runtime_env)
+            staged.append((runtime_env, runtime_old, None))
+            print(f"已恢复: {runtime_env}")
+        for suffix in ("-wal", "-shm", "-journal"):
+            (settings.output_dir / f"codata.sqlite{suffix}").unlink(missing_ok=True)
+        os.replace(temp_db, target_db)
+        Database.invalidate_schema_cache(settings.output_dir)
+    except Exception:
+        for target, old, _ in reversed(staged):
+            try:
+                if target.exists():
+                    if target.is_dir():
+                        shutil.rmtree(target, ignore_errors=True)
+                    else:
+                        target.unlink(missing_ok=True)
+                if old is not None and old.exists():
+                    os.replace(old, target)
+            except OSError:
+                pass
+        temp_db.unlink(missing_ok=True)
+        raise
+    for _target, old, _ in staged:
+        if old is not None and old.exists():
+            if old.is_dir():
+                shutil.rmtree(old, ignore_errors=True)
+            else:
+                old.unlink(missing_ok=True)
     ok, detail, _schema = _db_integrity(target_db)
     if not ok:
         raise SystemExit(f"恢复后的数据库完整性检查失败: {detail}")
     print("恢复完成；请重启面板使数据生效。")
+
+
+def _backup_drill(
+    db: Database,
+    settings,
+    *,
+    project_root: Path = PROJECT_ROOT,
+    runtime_env: Path | None = None,
+) -> None:
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        restore_root = root / "restore"
+        restore_data = restore_root / "data"
+        restore_data.mkdir(parents=True)
+        backup_root = root / "backups"
+        backup_root.mkdir()
+        _backup(
+            db,
+            settings,
+            str(backup_root),
+            project_root=project_root,
+            runtime_env=runtime_env,
+        )
+        source = next(backup_root.iterdir())
+        restore_settings = replace(settings, output_dir=restore_data)
+        _restore(
+            restore_settings,
+            str(source),
+            check_only=False,
+            yes=True,
+            project_root=restore_root,
+            runtime_env=restore_data / "runtime.env",
+        )
+        with Database(restore_data) as restored:
+            ok, detail, version = _db_integrity(restore_data / "codata.sqlite")
+            if not ok:
+                raise SystemExit(f"演练恢复后的数据库完整性检查失败: {detail}")
+            rounds = restored._conn.execute(
+                "SELECT COUNT(*) AS n FROM rounds"
+            ).fetchone()["n"]
+            creators = restored._conn.execute(
+                "SELECT COUNT(*) AS n FROM creators"
+            ).fetchone()["n"]
+        print(
+            f"备份恢复演练通过: schema v{version}，轮次 {rounds}，达人 {creators}"
+        )
 
 
 def _config_check(settings) -> None:
@@ -486,8 +609,16 @@ def main(argv: list[str] | None = None) -> None:
     restore.add_argument("--check-only", action="store_true", help="只校验、不恢复")
     email_key = sub.add_parser("email-key", help="查看或初始化邮件账号加密密钥")
     email_key.add_argument("--init", action="store_true", help="生成密钥文件")
+    sub.add_parser("backup-drill", help="在临时目录演练备份与恢复")
     backup = sub.add_parser("backup", help="备份数据库、环境文件和合作附件")
     backup.add_argument("--out", help="备份目录，默认 data/backups")
+    backup.add_argument(
+        "--exclude-raw",
+        dest="include_raw",
+        action="store_false",
+        help="不备份 data/raw 原始响应（默认包含）",
+    )
+    backup.set_defaults(include_raw=True)
     backups = sub.add_parser("backups-prune", help="按保留策略清理数据库备份（默认仅报告）")
     backups.add_argument("--apply", action="store_true", help="删除超出保留策略的备份")
     dedupe = sub.add_parser("leads-dedupe", help="清理重复线索并启用唯一索引")
@@ -563,7 +694,14 @@ def main(argv: list[str] | None = None) -> None:
             elif args.command == "status":
                 print(json.dumps(status_report(db, settings), ensure_ascii=False, indent=2))
             elif args.command == "backup":
-                _backup(db, settings, args.out)
+                _backup(
+                    db,
+                    settings,
+                    args.out,
+                    include_raw=bool(getattr(args, "include_raw", True)),
+                )
+            elif args.command == "backup-drill":
+                _backup_drill(db, settings)
             elif args.command == "list-users":
                 users = db.list_users()
                 if not users:

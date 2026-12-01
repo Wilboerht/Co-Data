@@ -164,6 +164,7 @@ class EmailAccountDbTests(unittest.TestCase):
             (stamp, datetime.now(timezone.utc).date().isoformat(), created["campaign_id"]),
         )
         self.db._conn.commit()
+        self.db.sync_email_creator_state("xhs", "u-email")
         result = self.db.email_targets(
             platform="xhs", cooldown_days=30, creator_cooldown_days=90
         )
@@ -213,7 +214,7 @@ class EmailAccountDbTests(unittest.TestCase):
         self.assertEqual(ready["items"][0]["status"], "ready")
         self.assertEqual(ready["counts"]["ready"], 1)
 
-        campaign = self._campaign(account_id=account_id, schedule=True)
+        self._campaign(account_id=account_id, schedule=True)
         pending = self.db.email_outbox(platform="xhs", status="pending")
         self.assertEqual(pending["total"], 1)
         recipient_id = pending["items"][0]["recipient_id"]
@@ -235,6 +236,7 @@ class EmailAccountDbTests(unittest.TestCase):
             (datetime.now(timezone.utc).isoformat(), int(recipient["id"])),
         )
         self.db._conn.commit()
+        self.db.sync_email_creator_state("xhs", "u-email")
         failed = self.db.email_outbox(platform="xhs", status="failed")
         self.assertEqual(failed["total"], 1)
         self.assertEqual(
@@ -352,6 +354,7 @@ class EmailAccountDbTests(unittest.TestCase):
         )
         self.db.pause_email_campaign(campaign["campaign_id"], "用户暂停")
         self.db._conn.commit()
+        self.db.sync_email_creator_state("xhs", "u-email")
         with self.assertRaises(ValueError):
             self.db.retry_email_recipient(int(recipient["id"]))
         self.db.retry_email_recipient(int(recipient["id"]), confirm_unknown=True)
@@ -362,6 +365,28 @@ class EmailAccountDbTests(unittest.TestCase):
             self.db.email_campaign_detail(campaign["campaign_id"])["status"],
             "paused",
         )
+
+    def test_unknown_blocks_new_campaign_until_resolved(self) -> None:
+        account_id = self._account()
+        campaign = self._campaign(account_id=account_id, schedule=True)
+        recipient = self.db.email_campaign_recipients(campaign["campaign_id"])["items"][0]
+        self.db._conn.execute(
+            "UPDATE email_recipients SET status = 'failed', error_code = 'unknown' WHERE id = ?",
+            (recipient["id"],),
+        )
+        self.db._conn.commit()
+        self.db.sync_email_creator_state("xhs", "u-email")
+        with self.assertRaises(ValueError):
+            self._campaign(account_id=account_id, schedule=True)
+        resolved = self.db.resolve_email_unknown(
+            int(recipient["id"]), delivered=True, actor_user_id=1
+        )
+        self.assertEqual(resolved["id"], recipient["id"])
+        self.assertEqual(
+            self.db.email_recipient(int(recipient["id"]))["status"], "sent"
+        )
+        again = self._campaign(account_id=account_id, schedule=True)
+        self.assertEqual(again["inserted"], 1)
 
     def test_bulk_resume_only_recovers_fixed_auth_campaigns(self) -> None:
         account_id = self._account()
@@ -406,6 +431,7 @@ class EmailAccountDbTests(unittest.TestCase):
             (campaign["campaign_id"],),
         )
         self.db._conn.commit()
+        self.db.sync_email_creator_state("xhs", "u-email")
         result = self.db.email_outbox(platform="xhs")
         self.assertEqual(result["items"][0]["status"], "ready")
         self.assertEqual(result["items"][0]["campaign_status"], "completed")

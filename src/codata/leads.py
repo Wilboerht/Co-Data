@@ -158,11 +158,14 @@ def convert_lead(
         confirmed_mismatch = False
         identity_result: dict[str, Any] | None = None
 
-        if fetch:
-            if not (requested_account or requested_handle or source_url):
+        if fetch and not (requested_account or requested_handle or source_url):
+            if creator is not None:
+                fetch = False
+            else:
                 raise ValueError(
                     "需要真实平台账号 ID、平台账号或主页 URL 才能转为达人"
                 )
+        if fetch:
             identity_result = resolve_lead_identity(
                 db,
                 settings,
@@ -294,7 +297,10 @@ def convert_lead(
                 for source in rounds:
                     round_id = int(source["round_id"])
                     source_keywords, source_labels = _lead_source_fields(
-                        db, round_id, source.get("source_keywords")
+                        db,
+                        round_id,
+                        source.get("source_keywords"),
+                        source.get("source_labels"),
                     )
                     db.add_creator_round(
                         round_id,

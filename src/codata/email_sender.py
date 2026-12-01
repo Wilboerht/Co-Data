@@ -44,10 +44,60 @@ def _allow_private() -> bool:
     }
 
 
+def _allowed_smtp_hosts() -> set[str]:
+    return {
+        item.strip().lower()
+        for item in os.getenv("CODATA_SMTP_ALLOWED_HOSTS", "").split(",")
+        if item.strip()
+    }
+
+
+def _allowed_from_domains() -> set[str]:
+    return {
+        item.strip().lower().lstrip("@")
+        for item in os.getenv("CODATA_EMAIL_ALLOWED_FROM_DOMAINS", "").split(",")
+        if item.strip()
+    }
+
+
+def validate_from_identity(account: dict[str, Any]) -> None:
+    try:
+        from_email = normalize_email_address(str(account.get("from_email") or ""))
+    except ValueError as exc:
+        raise EmailSendError("发件邮箱格式不正确", kind="config") from exc
+    from_domain = from_email.split("@")[-1]
+    username = str(account.get("username") or "").strip()
+    allowed = _allowed_from_domains()
+    if allowed and from_domain not in allowed:
+        raise EmailSendError(
+            f"发件邮箱域名 {from_domain} 不在 CODATA_EMAIL_ALLOWED_FROM_DOMAINS 中",
+            kind="config",
+        )
+    if "@" not in username:
+        return
+    try:
+        username_email = normalize_email_address(username)
+    except ValueError:
+        return
+    username_domain = username_email.split("@")[-1]
+    if from_email == username_email or from_domain == username_domain:
+        return
+    raise EmailSendError(
+        "发件邮箱必须与 SMTP 登录账号一致或同域；如确需代发，"
+        "请在 CODATA_EMAIL_ALLOWED_FROM_DOMAINS 中加入该域名",
+        kind="config",
+    )
+
+
 def _validate_host(host: str) -> str:
     host = str(host or "").strip().lower()
     if not host or any(ch in host for ch in " \r\n/:"):
         raise EmailSendError("SMTP 主机格式不正确", kind="config")
+    allowed = _allowed_smtp_hosts()
+    if allowed and host not in allowed:
+        raise EmailSendError(
+            f"SMTP 主机 {host} 不在 CODATA_SMTP_ALLOWED_HOSTS 中", kind="config"
+        )
     if _allow_private():
         return host
     try:
@@ -269,6 +319,7 @@ def test_smtp(
     send_test_to: str = "",
     timeout: int = 15,
 ) -> dict[str, Any]:
+    validate_from_identity(account)
     server = _open_server(account, timeout=timeout)
     try:
         _login(server, account, password)
@@ -311,6 +362,7 @@ def send_plain_email(
     headers: dict[str, str] | None = None,
     timeout: int = 20,
 ) -> str:
+    validate_from_identity(account)
     recipient = normalize_email_address(to)
     from_email = normalize_email_address(str(account.get("from_email") or ""))
     message = EmailMessage()

@@ -1,11 +1,18 @@
-import { useEffect } from "react";
+import { useEffect, type MutableRefObject } from "react";
 import { useBlocker } from "react-router-dom";
 
 export function useUnsavedGuard(
   dirty: boolean,
   message = "有未保存的修改，确定离开当前页面？",
+  bypassRef?: MutableRefObject<boolean>,
 ) {
-  const blocker = useBlocker(dirty);
+  const blocker = useBlocker(() => {
+    if (bypassRef?.current) {
+      bypassRef.current = false;
+      return false;
+    }
+    return dirty;
+  });
 
   useEffect(() => {
     if (blocker.state !== "blocked") return;

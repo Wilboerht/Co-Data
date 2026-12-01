@@ -254,6 +254,7 @@ class EmailWorkerTests(unittest.TestCase):
             ("2000-01-01T00:00:00+00:00", campaign_id),
         )
         self.db._conn.commit()
+        self.db.sync_email_creator_state("xhs", "u1")
         stats = run_once(self.db, sender=FakeSender(), now=FIXED_NOW)
         self.assertEqual(stats["recovered"], 1)
         recipient = self.db.email_campaign_recipients(campaign_id)["items"][0]
@@ -330,6 +331,7 @@ class EmailWorkerTests(unittest.TestCase):
             ),
         )
         self.db._conn.commit()
+        self.db.sync_email_creator_state("xhs", "u1")
         run_once(self.db, sender=FakeSender(), now=FIXED_NOW)
         self.assertEqual(
             self.db.email_campaign_detail(campaign_id)["status"], "completed"
@@ -593,7 +595,8 @@ class EmailWorkerTests(unittest.TestCase):
         stats = run_once(self.db, sender=sender, now=FIXED_NOW)
         self.assertEqual(stats["failed"], 1)
         recipient = self.db.email_campaign_recipients(campaign_id)["items"][0]
-        self.assertEqual(recipient["status"], "sending")
+        self.assertEqual(recipient["status"], "failed")
+        self.assertEqual(recipient["error_code"], "unknown")
         self.db._conn.execute("DROP TRIGGER block_email_sent")
         self.db._conn.commit()
         recovered = run_once(
@@ -601,7 +604,7 @@ class EmailWorkerTests(unittest.TestCase):
             sender=sender,
             now=FIXED_NOW + timedelta(minutes=11),
         )
-        self.assertEqual(recovered["recovered"], 1)
+        self.assertEqual(recovered["recovered"], 0)
         recipient = self.db.email_campaign_recipients(campaign_id)["items"][0]
         self.assertEqual(recipient["status"], "failed")
         self.assertEqual(recipient["error_code"], "unknown")
@@ -715,11 +718,14 @@ class EmailWorkerTests(unittest.TestCase):
             ("2026-01-01T16:00:00+00:00", "2026-01-01", campaign_id),
         )
         self.db._conn.commit()
+        self.db.sync_email_creator_state("xhs", "u1")
         sender = FakeSender()
         stats = run_once(
             self.db,
             sender=sender,
-            now=datetime(2026, 1, 1, 16, 30, tzinfo=timezone.utc),
+            now=FIXED_NOW,
+            cooldown_days=30,
+            creator_cooldown_days=90,
         )
         self.assertEqual(stats["sent"], 1)
 

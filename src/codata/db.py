@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import secrets
 import shutil
 import sqlite3
 import threading
+import uuid
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
+from . import __version__ as APP_VERSION
 from .cooperation_statuses import (
     COOPERATION_OPEN_CODES,
     COOPERATION_STATUS_CODES,
@@ -36,6 +39,7 @@ from .lead_statuses import (
 from .normalize import TIER_LABELS, derive_tags, normalize_tier_label, utc_now
 from .processes import pid_alive, process_matches
 from .statuses import DEFAULT_STATUS, normalize_status
+from .schema import SCHEMA
 
 
 
@@ -69,729 +73,12 @@ class JobBusyError(RuntimeError):
     """A round already has a pending or running job."""
 
 
-SCHEMA_VERSION = 29
+SCHEMA_VERSION = 30
 
 LEAD_IDENTITY_STATUSES = {"unverified", "verified", "mismatch", "not_found"}
 
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS rounds (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    category TEXT,
-    status TEXT NOT NULL DEFAULT 'pending',
-    pages INTEGER NOT NULL DEFAULT 1,
-    max_creators INTEGER,
-    platform TEXT NOT NULL DEFAULT 'xhs',
-    provider TEXT NOT NULL DEFAULT 'auto',
-    started_at TEXT,
-    finished_at TEXT,
-    cost_tokens INTEGER NOT NULL DEFAULT 0,
-    error TEXT,
-    archived_at TEXT,
-    latest_run_id INTEGER,
-    created_at TEXT NOT NULL
-);
 
-CREATE TABLE IF NOT EXISTS keywords (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    word TEXT NOT NULL UNIQUE,
-    category TEXT,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS round_keywords (
-    round_id INTEGER NOT NULL,
-    keyword_id INTEGER NOT NULL,
-    pages INTEGER,
-    PRIMARY KEY (round_id, keyword_id)
-);
-
-CREATE TABLE IF NOT EXISTS notes (
-    platform TEXT NOT NULL,
-    note_id TEXT NOT NULL,
-    author_id TEXT,
-    title TEXT,
-    desc TEXT,
-    note_type TEXT,
-    published_at INTEGER,
-    liked INTEGER NOT NULL DEFAULT 0,
-    collected INTEGER NOT NULL DEFAULT 0,
-    comments INTEGER NOT NULL DEFAULT 0,
-    shares INTEGER NOT NULL DEFAULT 0,
-    url TEXT,
-    hashtags TEXT,
-    raw_json TEXT,
-    first_seen TEXT NOT NULL,
-    last_seen TEXT NOT NULL,
-    PRIMARY KEY (platform, note_id)
-);
-
-CREATE TABLE IF NOT EXISTS note_hits (
-    round_id INTEGER NOT NULL,
-    platform TEXT NOT NULL,
-    note_id TEXT NOT NULL,
-    keyword TEXT NOT NULL,
-    page INTEGER,
-    rank INTEGER,
-    last_run_id INTEGER,
-    PRIMARY KEY (round_id, platform, note_id, keyword)
-);
-
-CREATE TABLE IF NOT EXISTS creators (
-    platform TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    red_id TEXT,
-    nickname TEXT,
-    avatar TEXT,
-    fans INTEGER,
-    follows INTEGER,
-    liked INTEGER,
-    collected INTEGER,
-    posted INTEGER,
-    interaction INTEGER,
-    desc TEXT,
-    tags_json TEXT,
-    ip_location TEXT,
-    verify_info TEXT,
-    profile_url TEXT,
-    fetched_at TEXT,
-    created_at TEXT,
-    raw_json TEXT,
-    follow_up_user_id INTEGER,
-    followed_at TEXT,
-    cooperation_status TEXT,
-    cooperation_updated_at TEXT,
-    cooperation_count INTEGER NOT NULL DEFAULT 0,
-    cooperation_last_completed_at TEXT,
-    cooperation_case_id INTEGER,
-    cooperation_reset_at TEXT,
-    PRIMARY KEY (platform, user_id)
-);
-
-CREATE TABLE IF NOT EXISTS creator_rounds (
-    round_id INTEGER NOT NULL,
-    platform TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    source_keywords TEXT,
-    source_labels TEXT,
-    sample_notes INTEGER NOT NULL DEFAULT 0,
-    sample_likes INTEGER NOT NULL DEFAULT 0,
-    sample_collected INTEGER NOT NULL DEFAULT 0,
-    sample_comments INTEGER NOT NULL DEFAULT 0,
-    sample_interactions INTEGER NOT NULL DEFAULT 0,
-    top_note_id TEXT,
-    auto_tags TEXT,
-    status TEXT NOT NULL DEFAULT 'pending',
-    match_direction TEXT,
-    tags_manual TEXT,
-    remark TEXT,
-    data_round TEXT,
-    tier_label TEXT,
-    account_id TEXT,
-    owner_user_id INTEGER,
-    claimed_at TEXT,
-    cooperation_platform TEXT,
-    raw_title TEXT,
-    created_at TEXT,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (round_id, platform, user_id)
-);
-
-CREATE TABLE IF NOT EXISTS cooperation_cases (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    platform TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    seq INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    summary TEXT NOT NULL DEFAULT '',
-    started_at TEXT NOT NULL,
-    status_updated_at TEXT NOT NULL,
-    completed_at TEXT,
-    closed_at TEXT,
-    created_by INTEGER,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE (platform, user_id, seq)
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_cooperation_cases_one_open
-ON cooperation_cases (platform, user_id)
-WHERE status IN ('not_contacted', 'contacted', 'negotiating', 'cooperating');
-CREATE INDEX IF NOT EXISTS idx_cooperation_cases_creator
-ON cooperation_cases (platform, user_id, seq DESC);
-CREATE INDEX IF NOT EXISTS idx_cooperation_cases_status
-ON cooperation_cases (status);
-
-CREATE TABLE IF NOT EXISTS cooperation_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    case_id INTEGER NOT NULL,
-    event_type TEXT NOT NULL,
-    status_from TEXT,
-    status_to TEXT,
-    note TEXT,
-    metadata TEXT,
-    actor_user_id INTEGER,
-    created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_cooperation_events_case
-ON cooperation_events (case_id, id);
-
-CREATE TABLE IF NOT EXISTS cooperation_attachments (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    case_id INTEGER NOT NULL,
-    event_id INTEGER,
-    original_name TEXT NOT NULL,
-    storage_key TEXT NOT NULL,
-    content_type TEXT NOT NULL DEFAULT '',
-    size_bytes INTEGER NOT NULL DEFAULT 0,
-    sha256 TEXT NOT NULL,
-    category TEXT NOT NULL DEFAULT 'other',
-    description TEXT NOT NULL DEFAULT '',
-    uploaded_by INTEGER,
-    created_at TEXT NOT NULL,
-    deleted_at TEXT,
-    deleted_by INTEGER
-);
-
-CREATE INDEX IF NOT EXISTS idx_cooperation_attachments_case
-ON cooperation_attachments (case_id, id);
-CREATE INDEX IF NOT EXISTS idx_cooperation_attachments_event
-ON cooperation_attachments (event_id);
-
-CREATE TABLE IF NOT EXISTS cooperation_works (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    case_id INTEGER NOT NULL,
-    platform TEXT NOT NULL DEFAULT '',
-    url TEXT NOT NULL,
-    title TEXT NOT NULL DEFAULT '',
-    published_at TEXT,
-    note TEXT NOT NULL DEFAULT '',
-    created_by INTEGER,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    deleted_at TEXT,
-    deleted_by INTEGER
-);
-
-CREATE INDEX IF NOT EXISTS idx_cooperation_works_case
-ON cooperation_works (case_id, id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_cooperation_works_active_url
-ON cooperation_works (case_id, url)
-WHERE deleted_at IS NULL;
-
-CREATE TABLE IF NOT EXISTS leads (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    platform TEXT NOT NULL DEFAULT 'xhs',
-    nickname TEXT,
-    account_id TEXT,
-    platform_handle TEXT,
-    identity_status TEXT NOT NULL DEFAULT 'unverified',
-    identity_confidence TEXT NOT NULL DEFAULT '',
-    identity_provider TEXT NOT NULL DEFAULT '',
-    identity_checked_at TEXT,
-    identity_note TEXT NOT NULL DEFAULT '',
-    profile_url TEXT,
-    raw_title TEXT,
-    source TEXT NOT NULL DEFAULT 'manual',
-    source_round_id INTEGER,
-    owner_user_id INTEGER,
-    status TEXT NOT NULL DEFAULT 'unverified',
-    legacy_user_id TEXT,
-    raw_json TEXT,
-    created_by INTEGER,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    converted_platform TEXT,
-    converted_user_id TEXT,
-    converted_at TEXT,
-    conversion_lock TEXT,
-    conversion_locked_at TEXT,
-    matched_platform TEXT,
-    matched_user_id TEXT,
-    matched_round_id INTEGER,
-    matched_at TEXT,
-    match_confidence TEXT
-);
-
-CREATE TABLE IF NOT EXISTS lead_identity_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    lead_id INTEGER NOT NULL,
-    event_type TEXT NOT NULL,
-    old_user_id TEXT,
-    new_user_id TEXT,
-    old_handle TEXT,
-    new_handle TEXT,
-    provider TEXT,
-    confidence TEXT,
-    status TEXT NOT NULL,
-    note TEXT,
-    actor_id INTEGER,
-    created_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS lead_rounds (
-    lead_id INTEGER NOT NULL,
-    round_id INTEGER NOT NULL,
-    source_keywords TEXT,
-    raw_title TEXT,
-    data_round TEXT,
-    top_note_id TEXT,
-    sample_notes INTEGER NOT NULL DEFAULT 0,
-    sample_likes INTEGER NOT NULL DEFAULT 0,
-    sample_collected INTEGER NOT NULL DEFAULT 0,
-    sample_comments INTEGER NOT NULL DEFAULT 0,
-    sample_interactions INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL,
-    PRIMARY KEY (lead_id, round_id)
-);
-
-CREATE TABLE IF NOT EXISTS lead_attempts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    lead_id INTEGER NOT NULL,
-    provider TEXT,
-    query TEXT,
-    candidate_user_id TEXT,
-    candidate_nickname TEXT,
-    candidate_profile_url TEXT,
-    confidence TEXT,
-    status TEXT NOT NULL,
-    error TEXT,
-    cost INTEGER NOT NULL DEFAULT 0,
-    cost_native REAL NOT NULL DEFAULT 0,
-    cost_currency TEXT NOT NULL DEFAULT 'token',
-    round_id INTEGER,
-    created_by INTEGER,
-    created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_leads_status_owner ON leads (status, owner_user_id);
-CREATE INDEX IF NOT EXISTS idx_leads_platform ON leads (platform, status);
-CREATE INDEX IF NOT EXISTS idx_leads_round ON leads (source_round_id);
-CREATE INDEX IF NOT EXISTS idx_leads_updated ON leads (updated_at);
-CREATE INDEX IF NOT EXISTS idx_leads_account ON leads (platform, account_id);
-CREATE INDEX IF NOT EXISTS idx_leads_profile ON leads (platform, profile_url);
-CREATE INDEX IF NOT EXISTS idx_lead_rounds_round ON lead_rounds (round_id, lead_id);
-CREATE INDEX IF NOT EXISTS idx_lead_attempts_lead ON lead_attempts (lead_id, id);
-CREATE INDEX IF NOT EXISTS idx_lead_identity_events_lead ON lead_identity_events (lead_id, id);
-
-CREATE TABLE IF NOT EXISTS jobs (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    round_id INTEGER,
-    status TEXT NOT NULL DEFAULT 'pending',
-    stage TEXT,
-    progress_done INTEGER NOT NULL DEFAULT 0,
-    progress_total INTEGER NOT NULL DEFAULT 0,
-    cost INTEGER NOT NULL DEFAULT 0,
-    error TEXT,
-    pid INTEGER,
-    created_by INTEGER,
-    cancelled_by INTEGER,
-    cancelled_at TEXT,
-    created_at TEXT NOT NULL,
-    started_at TEXT,
-    finished_at TEXT,
-    heartbeat_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS api_calls (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    round_id INTEGER,
-    job_id INTEGER,
-    platform TEXT,
-    provider TEXT NOT NULL DEFAULT 'dataflow',
-    kind TEXT,
-    path TEXT,
-    params TEXT,
-    code INTEGER,
-    cost INTEGER NOT NULL DEFAULT 0,
-    cost_native REAL NOT NULL DEFAULT 0,
-    cost_currency TEXT NOT NULL DEFAULT 'token',
-    estimated_cost INTEGER NOT NULL DEFAULT 0,
-    attempt INTEGER NOT NULL DEFAULT 1,
-    status TEXT NOT NULL DEFAULT 'ok',
-    error TEXT,
-    duration_ms INTEGER,
-    raw_file TEXT,
-    ts TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_notes_author ON notes (platform, author_id);
-CREATE INDEX IF NOT EXISTS idx_note_hits_round ON note_hits (round_id, platform, note_id);
-CREATE INDEX IF NOT EXISTS idx_creator_rounds_round ON creator_rounds (round_id, platform, user_id);
-CREATE INDEX IF NOT EXISTS idx_creator_rounds_status ON creator_rounds (round_id, platform, status);
-CREATE INDEX IF NOT EXISTS idx_creator_rounds_direction ON creator_rounds (round_id, platform, match_direction);
-CREATE INDEX IF NOT EXISTS idx_creator_rounds_data_round ON creator_rounds (round_id, platform, data_round);
-CREATE INDEX IF NOT EXISTS idx_creator_rounds_tier ON creator_rounds (round_id, platform, tier_label);
-CREATE INDEX IF NOT EXISTS idx_creator_rounds_updated ON creator_rounds (round_id, platform, updated_at);
-CREATE INDEX IF NOT EXISTS idx_creators_fans ON creators (platform, fans);
-CREATE INDEX IF NOT EXISTS idx_api_calls_round ON api_calls (round_id);
-CREATE INDEX IF NOT EXISTS idx_jobs_round ON jobs (round_id);
-
-CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    username TEXT NOT NULL UNIQUE COLLATE NOCASE,
-    password_hash TEXT,
-    auth_source TEXT NOT NULL DEFAULT 'password',
-    external_id TEXT,
-    role TEXT NOT NULL DEFAULT 'member',
-    disabled INTEGER NOT NULL DEFAULT 0,
-    can_collect INTEGER NOT NULL DEFAULT 0,
-    can_edit_leads INTEGER NOT NULL DEFAULT 0,
-    can_send_email INTEGER NOT NULL DEFAULT 0,
-    must_change_password INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    last_login_at TEXT
-);
-
-CREATE TABLE IF NOT EXISTS sessions (
-    token_hash TEXT PRIMARY KEY,
-    user_id INTEGER NOT NULL,
-    csrf_token TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    last_seen TEXT NOT NULL,
-    ip TEXT,
-    user_agent TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id);
-CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
-
-
-CREATE TABLE IF NOT EXISTS email_accounts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    scope TEXT NOT NULL DEFAULT 'personal',
-    owner_user_id INTEGER,
-    label TEXT NOT NULL DEFAULT '',
-    from_name TEXT NOT NULL DEFAULT '',
-    from_email TEXT NOT NULL,
-    reply_to TEXT NOT NULL DEFAULT '',
-    host TEXT NOT NULL,
-    port INTEGER NOT NULL,
-    security TEXT NOT NULL DEFAULT 'starttls',
-    username TEXT NOT NULL,
-    password_encrypted TEXT NOT NULL,
-    key_fingerprint TEXT NOT NULL DEFAULT '',
-    auth_method TEXT NOT NULL DEFAULT 'password',
-    oauth_tenant_id TEXT NOT NULL DEFAULT '',
-    oauth_client_id TEXT NOT NULL DEFAULT '',
-    daily_limit INTEGER NOT NULL DEFAULT 0,
-    min_interval_seconds INTEGER NOT NULL DEFAULT 60,
-    template_subject TEXT NOT NULL DEFAULT '',
-    template_body TEXT NOT NULL DEFAULT '',
-    sender_title TEXT NOT NULL DEFAULT '',
-    sender_wechat TEXT NOT NULL DEFAULT '',
-    timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
-    window_start TEXT NOT NULL DEFAULT '09:00',
-    window_end TEXT NOT NULL DEFAULT '18:00',
-    weekdays TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
-    jitter_seconds INTEGER NOT NULL DEFAULT 30,
-    auto_mark_contacted INTEGER NOT NULL DEFAULT 1,
-    enabled INTEGER NOT NULL DEFAULT 1,
-    last_test_at TEXT,
-    last_test_error TEXT,
-    auth_failed_at TEXT,
-    auth_error TEXT NOT NULL DEFAULT '',
-    created_by INTEGER,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_email_accounts_owner ON email_accounts (owner_user_id);
-CREATE TABLE IF NOT EXISTS email_template (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    subject TEXT NOT NULL DEFAULT '',
-    body TEXT NOT NULL DEFAULT '',
-    updated_by INTEGER,
-    updated_at TEXT NOT NULL DEFAULT ''
-);
-
-INSERT OR IGNORE INTO email_template (id) VALUES (1);
-CREATE TABLE IF NOT EXISTS email_templates (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL DEFAULT '',
-    subject TEXT NOT NULL DEFAULT '',
-    body TEXT NOT NULL DEFAULT '',
-    scope TEXT NOT NULL DEFAULT 'shared',
-    owner_user_id INTEGER,
-    is_default INTEGER NOT NULL DEFAULT 0,
-    created_by INTEGER,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_email_templates_owner
-ON email_templates (owner_user_id, is_default, updated_at);
-
-
-CREATE TABLE IF NOT EXISTS email_signature (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    enabled INTEGER NOT NULL DEFAULT 0,
-    brand_name TEXT NOT NULL DEFAULT '',
-    tagline TEXT NOT NULL DEFAULT '',
-    website TEXT NOT NULL DEFAULT '',
-    contact_email TEXT NOT NULL DEFAULT '',
-    contact_phone TEXT NOT NULL DEFAULT '',
-    contact_wechat TEXT NOT NULL DEFAULT '',
-    address TEXT NOT NULL DEFAULT '',
-    footer_text TEXT NOT NULL DEFAULT '',
-    accent_color TEXT NOT NULL DEFAULT '#1c1917',
-    logo_path TEXT NOT NULL DEFAULT '',
-    logo_content_type TEXT NOT NULL DEFAULT '',
-    updated_by INTEGER,
-    updated_at TEXT NOT NULL DEFAULT ''
-);
-
-INSERT OR IGNORE INTO email_signature (id) VALUES (1);
-
-CREATE INDEX IF NOT EXISTS idx_email_accounts_scope ON email_accounts (scope, enabled);
-
-CREATE TABLE IF NOT EXISTS creator_emails (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    platform TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    email TEXT NOT NULL,
-    email_normalized TEXT NOT NULL,
-    label TEXT NOT NULL DEFAULT '',
-    source TEXT NOT NULL DEFAULT 'manual',
-    is_primary INTEGER NOT NULL DEFAULT 0,
-    last_sent_at TEXT,
-    created_by INTEGER,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE (platform, user_id, email_normalized)
-);
-
-CREATE INDEX IF NOT EXISTS idx_creator_emails_creator
-ON creator_emails (platform, user_id);
-CREATE INDEX IF NOT EXISTS idx_creator_emails_email
-ON creator_emails (email_normalized);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_creator_emails_primary
-ON creator_emails (platform, user_id) WHERE is_primary = 1;
-
-
-CREATE TABLE IF NOT EXISTS email_campaigns (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL DEFAULT '',
-    account_id INTEGER NOT NULL,
-    subject TEXT NOT NULL DEFAULT '',
-    body TEXT NOT NULL DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'draft',
-    scheduled_start TEXT,
-    timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
-    window_start TEXT NOT NULL DEFAULT '09:00',
-    window_end TEXT NOT NULL DEFAULT '18:00',
-    weekdays TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
-    interval_seconds INTEGER NOT NULL DEFAULT 60,
-    jitter_seconds INTEGER NOT NULL DEFAULT 30,
-    daily_limit INTEGER NOT NULL DEFAULT 20,
-    auto_mark_contacted INTEGER NOT NULL DEFAULT 1,
-    created_by INTEGER,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    started_at TEXT,
-    finished_at TEXT,
-    paused_reason TEXT NOT NULL DEFAULT '',
-    policy_mode TEXT NOT NULL DEFAULT 'campaign'
-);
-
-CREATE INDEX IF NOT EXISTS idx_email_campaigns_status
-ON email_campaigns (status, scheduled_start);
-CREATE INDEX IF NOT EXISTS idx_email_campaigns_creator
-ON email_campaigns (created_by, id);
-
-CREATE TABLE IF NOT EXISTS email_recipients (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    campaign_id INTEGER NOT NULL,
-    creator_platform TEXT NOT NULL,
-    creator_user_id TEXT NOT NULL,
-    creator_nickname TEXT NOT NULL DEFAULT '',
-    email TEXT NOT NULL,
-    email_normalized TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    attempts INTEGER NOT NULL DEFAULT 0,
-    manual_retries INTEGER NOT NULL DEFAULT 0,
-    next_attempt_at TEXT,
-    last_attempt_at TEXT,
-    claimed_at TEXT,
-    sent_at TEXT,
-    sent_date TEXT,
-    message_id TEXT NOT NULL DEFAULT '',
-    error_code TEXT NOT NULL DEFAULT '',
-    error_message TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE (campaign_id, creator_platform, creator_user_id)
-);
-
-CREATE INDEX IF NOT EXISTS idx_email_recipients_campaign
-ON email_recipients (campaign_id, status, id);
-CREATE INDEX IF NOT EXISTS idx_email_recipients_due
-ON email_recipients (status, next_attempt_at);
-
-CREATE TABLE IF NOT EXISTS email_campaign_skips (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    campaign_id INTEGER NOT NULL,
-    creator_platform TEXT NOT NULL,
-    creator_user_id TEXT NOT NULL,
-    email_normalized TEXT NOT NULL DEFAULT '',
-    reason TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    UNIQUE (campaign_id, creator_platform, creator_user_id, email_normalized, reason)
-);
-
-CREATE INDEX IF NOT EXISTS idx_email_campaign_skips_campaign
-ON email_campaign_skips (campaign_id, id);
-
-CREATE TABLE IF NOT EXISTS round_cost_totals (
-    round_id INTEGER PRIMARY KEY,
-    total INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS job_cost_totals (
-    job_id INTEGER PRIMARY KEY,
-    round_id INTEGER,
-    total INTEGER NOT NULL DEFAULT 0,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS email_suppressions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    email TEXT NOT NULL,
-    email_normalized TEXT NOT NULL UNIQUE,
-    reason TEXT NOT NULL DEFAULT '',
-    source TEXT NOT NULL DEFAULT 'manual',
-    created_by INTEGER,
-    created_at TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_email_suppressions_email
-ON email_suppressions (email_normalized);
-
-
-CREATE TABLE IF NOT EXISTS email_worker_state (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    owner TEXT NOT NULL DEFAULT '',
-    heartbeat_at TEXT,
-    last_tick_at TEXT,
-    last_error TEXT NOT NULL DEFAULT ''
-);
-
-
-
-CREATE INDEX IF NOT EXISTS idx_email_recipients_email_sent
-ON email_recipients (email_normalized, status, sent_at);
-CREATE INDEX IF NOT EXISTS idx_email_recipients_creator_sent
-ON email_recipients (creator_platform, creator_user_id, status, sent_at);
-CREATE INDEX IF NOT EXISTS idx_email_recipients_creator_latest
-ON email_recipients (creator_platform, creator_user_id, id DESC);
-CREATE INDEX IF NOT EXISTS idx_creator_emails_primary
-ON creator_emails (platform, user_id, is_primary DESC, id);
-
-CREATE TABLE IF NOT EXISTS email_unsubscribe_tokens (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    token_hash TEXT NOT NULL UNIQUE,
-    email TEXT NOT NULL,
-    email_normalized TEXT NOT NULL,
-    creator_platform TEXT NOT NULL DEFAULT '',
-    creator_user_id TEXT NOT NULL DEFAULT '',
-    campaign_id INTEGER,
-    recipient_id INTEGER,
-    created_at TEXT NOT NULL,
-    expires_at TEXT NOT NULL,
-    used_at TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_email_unsubscribe_email
-ON email_unsubscribe_tokens (email_normalized, expires_at);
-
-CREATE TABLE IF NOT EXISTS backfill_attempts (
-    platform TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    status TEXT NOT NULL,
-    query TEXT,
-    matched_user_id TEXT,
-    error TEXT,
-    attempted_at TEXT NOT NULL,
-    PRIMARY KEY (platform, user_id)
-);
-
-CREATE TABLE IF NOT EXISTS audit_log (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    user_id INTEGER,
-    action TEXT NOT NULL,
-    target TEXT,
-    ip TEXT,
-    user_agent TEXT,
-    details TEXT,
-    ts TEXT NOT NULL
-);
-
-CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log (ts);
-CREATE INDEX IF NOT EXISTS idx_audit_target ON audit_log (target, id);
-
-CREATE TABLE IF NOT EXISTS creator_round_sources (
-    round_id INTEGER NOT NULL,
-    platform TEXT NOT NULL,
-    user_id TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    value TEXT NOT NULL,
-    PRIMARY KEY (round_id, platform, user_id, kind, value)
-);
-
-CREATE INDEX IF NOT EXISTS idx_crs_creator_kind
-ON creator_round_sources (platform, user_id, kind, value);
-CREATE INDEX IF NOT EXISTS idx_crs_round_kind
-ON creator_round_sources (round_id, kind, value);
-CREATE INDEX IF NOT EXISTS idx_crs_kind_value
-ON creator_round_sources (kind, value);
-
-CREATE TRIGGER IF NOT EXISTS trg_creator_round_sources_insert
-AFTER INSERT ON creator_rounds
-BEGIN
-    DELETE FROM creator_round_sources
-    WHERE round_id = NEW.round_id AND platform = NEW.platform AND user_id = NEW.user_id;
-    INSERT OR IGNORE INTO creator_round_sources (round_id, platform, user_id, kind, value)
-    SELECT NEW.round_id, NEW.platform, NEW.user_id, 'keyword', TRIM(je.value)
-    FROM json_each(CASE WHEN json_valid(NEW.source_keywords)
-                        THEN NEW.source_keywords ELSE '[]' END) AS je
-    WHERE TRIM(COALESCE(je.value, '')) != '';
-    INSERT OR IGNORE INTO creator_round_sources (round_id, platform, user_id, kind, value)
-    SELECT NEW.round_id, NEW.platform, NEW.user_id, 'label', TRIM(je.value)
-    FROM json_each(CASE WHEN json_valid(NEW.source_labels)
-                        THEN NEW.source_labels ELSE '[]' END) AS je
-    WHERE TRIM(COALESCE(je.value, '')) != '';
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_creator_round_sources_update
-AFTER UPDATE OF round_id, platform, user_id, source_keywords, source_labels ON creator_rounds
-BEGIN
-    DELETE FROM creator_round_sources
-    WHERE round_id = OLD.round_id AND platform = OLD.platform AND user_id = OLD.user_id;
-    INSERT OR IGNORE INTO creator_round_sources (round_id, platform, user_id, kind, value)
-    SELECT NEW.round_id, NEW.platform, NEW.user_id, 'keyword', TRIM(je.value)
-    FROM json_each(CASE WHEN json_valid(NEW.source_keywords)
-                        THEN NEW.source_keywords ELSE '[]' END) AS je
-    WHERE TRIM(COALESCE(je.value, '')) != '';
-    INSERT OR IGNORE INTO creator_round_sources (round_id, platform, user_id, kind, value)
-    SELECT NEW.round_id, NEW.platform, NEW.user_id, 'label', TRIM(je.value)
-    FROM json_each(CASE WHEN json_valid(NEW.source_labels)
-                        THEN NEW.source_labels ELSE '[]' END) AS je
-    WHERE TRIM(COALESCE(je.value, '')) != '';
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_creator_round_sources_delete
-AFTER DELETE ON creator_rounds
-BEGIN
-    DELETE FROM creator_round_sources
-    WHERE round_id = OLD.round_id AND platform = OLD.platform AND user_id = OLD.user_id;
-END;
-"""
 
 TIER_LABELS_SQL = "(" + ", ".join(f"'{label}'" for label in TIER_LABELS) + ")"
 
@@ -931,21 +218,30 @@ _SCHEMA_READY: dict[str, tuple[bool, bool]] = {}
 
 
 class Database:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, _allow_copy_migration: bool = True) -> None:
         self.root = Path(root)
         self.last_import_warnings: list[str] = []
         self.root.mkdir(parents=True, exist_ok=True)
         self.raw_dir = self.root / "raw"
         self.raw_dir.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(
-            self.root / "codata.sqlite",
-            timeout=30,
-            check_same_thread=False,
+        self._db_path = self.root / "codata.sqlite"
+        self._open_connection()
+        db_key = str(self._db_path.resolve())
+        current_version = int(
+            self._conn.execute("PRAGMA user_version").fetchone()[0]
         )
-        self._conn.row_factory = sqlite3.Row
-        self._conn.execute("PRAGMA journal_mode=WAL")
-        self._conn.execute("PRAGMA busy_timeout=8000")
-        db_key = str((self.root / "codata.sqlite").resolve())
+        has_data = bool(
+            self._conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rounds'"
+            ).fetchone()
+        )
+        if (
+            _allow_copy_migration
+            and has_data
+            and current_version < SCHEMA_VERSION
+        ):
+            self._migrate_by_copy(current_version)
+            _SCHEMA_READY.pop(db_key, None)
         with _SCHEMA_LOCK:
             state = _SCHEMA_READY.get(db_key)
             if state is None:
@@ -960,6 +256,116 @@ class Database:
             else:
                 self._has_fts, self._fts_trigram = state
 
+    def _open_connection(self) -> None:
+        self._conn = sqlite3.connect(
+            self._db_path,
+            timeout=30,
+            check_same_thread=False,
+        )
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA journal_mode=WAL")
+        self._conn.execute("PRAGMA busy_timeout=8000")
+
+    @staticmethod
+    def invalidate_schema_cache(root: Path) -> None:
+        path = Path(root) / "codata.sqlite"
+        _SCHEMA_READY.pop(str(path.resolve()), None)
+
+    @staticmethod
+    def _integrity_check_path(path: Path) -> tuple[bool, str]:
+        try:
+            conn = sqlite3.connect(path)
+            try:
+                detail = str(conn.execute("PRAGMA integrity_check").fetchone()[0])
+            finally:
+                conn.close()
+        except Exception as exc:
+            return False, str(exc)
+        return detail.lower() == "ok", detail
+
+    def _ensure_schema_migrations_table(self) -> None:
+        self._conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                name TEXT NOT NULL,
+                applied_at TEXT NOT NULL,
+                app_version TEXT NOT NULL,
+                checksum TEXT NOT NULL,
+                duration_ms INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+
+    def _record_schema_migration(self, version: int, name: str) -> None:
+        self._ensure_schema_migrations_table()
+        checksum = hashlib.sha256(f"{version}:{name}".encode("utf-8")).hexdigest()[:16]
+        self._conn.execute(
+            """
+            INSERT OR IGNORE INTO schema_migrations
+            (version, name, applied_at, app_version, checksum, duration_ms)
+            VALUES (?, ?, ?, ?, ?, 0)
+            """,
+            (int(version), str(name), utc_now(), APP_VERSION, checksum),
+        )
+
+    def _migrate_by_copy(self, current_version: int) -> None:
+        """Migrate a temporary copy, then atomically replace the live database.
+
+        Existing upgrade functions commit their own work; running them against a
+        copy keeps the live database untouched until every step and the schema
+        validation have succeeded.
+        """
+        backup = self._backup_before_migration(current_version)
+        if not backup.is_file() or backup.stat().st_size <= 0:
+            raise RuntimeError("迁移前备份失败，已停止升级")
+        ok, detail = self._integrity_check_path(backup)
+        if not ok:
+            raise RuntimeError(f"迁移前备份完整性检查失败: {detail}")
+        temp_root = self.root / f".migrate-{uuid.uuid4().hex}"
+        temp_root.mkdir(parents=True, exist_ok=False)
+        temp_db = temp_root / "codata.sqlite"
+        try:
+            target = sqlite3.connect(temp_db)
+            try:
+                self._conn.backup(target)
+            finally:
+                target.close()
+            self._conn.close()
+            temp = Database(temp_root, _allow_copy_migration=False)
+            try:
+                temp._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                temp.close()
+            ok, detail = self._integrity_check_path(temp_db)
+            if not ok:
+                raise RuntimeError(f"迁移后的数据库完整性检查失败: {detail}")
+            conn = sqlite3.connect(temp_db)
+            try:
+                version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+                conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            finally:
+                conn.close()
+            if version != SCHEMA_VERSION:
+                raise RuntimeError(
+                    f"迁移后的 schema 版本为 v{version}，预期 v{SCHEMA_VERSION}"
+                )
+            for suffix in ("-wal", "-shm", "-journal"):
+                (self.root / f"codata.sqlite{suffix}").unlink(missing_ok=True)
+                (temp_root / f"codata.sqlite{suffix}").unlink(missing_ok=True)
+            os.replace(temp_db, self._db_path)
+            shutil.rmtree(temp_root, ignore_errors=True)
+            self._open_connection()
+            Database.invalidate_schema_cache(self.root)
+        except Exception:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            shutil.rmtree(temp_root, ignore_errors=True)
+            self._open_connection()
+            raise
+
     def _detect_fts(self) -> None:
         row = self._conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'creator_search'"
@@ -969,6 +375,7 @@ class Database:
         self._fts_trigram = "trigram" in sql
 
     def _migrate_schema(self) -> None:
+        self._ensure_schema_migrations_table()
         current = int(self._conn.execute("PRAGMA user_version").fetchone()[0])
         if current > SCHEMA_VERSION:
             raise RuntimeError(
@@ -978,6 +385,11 @@ class Database:
             self._detect_fts()
             self._ensure_current_compat_columns()
             self._ensure_creator_sources()
+            if not self._conn.execute(
+                "SELECT 1 FROM schema_migrations LIMIT 1"
+            ).fetchone():
+                with self._conn:
+                    self._record_schema_migration(current, "baseline")
             return
         has_data = self._conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rounds'"
@@ -1004,8 +416,12 @@ class Database:
         self._migrate_email_v27(current)
         self._migrate_email_v28(current)
         self._migrate_email_v29(current)
+        self._migrate_email_v30(current)
         self._ensure_creator_round_added_at()
         self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        self._record_schema_migration(
+            SCHEMA_VERSION, f"migrated-from-v{current}"
+        )
         self._conn.commit()
 
     def _ensure_current_compat_columns(self) -> None:
@@ -1576,6 +992,69 @@ class Database:
                         f"ALTER TABLE email_accounts ADD COLUMN {name} {definition}"
                     )
 
+    def _migrate_email_v30(self, current: int) -> None:
+        now = utc_now()
+        with self._conn:
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS email_creator_state (
+                    platform TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    recipient_id INTEGER,
+                    campaign_id INTEGER,
+                    status TEXT NOT NULL,
+                    error_code TEXT NOT NULL DEFAULT '',
+                    error_message TEXT NOT NULL DEFAULT '',
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    manual_retries INTEGER NOT NULL DEFAULT 0,
+                    sent_at TEXT,
+                    sent_date TEXT,
+                    next_attempt_at TEXT,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (platform, user_id)
+                )
+                """
+            )
+            self._conn.execute(
+                """
+                INSERT INTO email_creator_state
+                (platform, user_id, recipient_id, campaign_id, status, error_code,
+                 error_message, attempts, manual_retries, sent_at, sent_date,
+                 next_attempt_at, updated_at)
+                SELECT r.creator_platform, r.creator_user_id, r.id, r.campaign_id,
+                       r.status, r.error_code, r.error_message, r.attempts,
+                       r.manual_retries, r.sent_at, r.sent_date, r.next_attempt_at,
+                       r.updated_at
+                FROM email_recipients r
+                WHERE r.id = (
+                    SELECT MAX(r2.id) FROM email_recipients r2
+                    WHERE r2.creator_platform = r.creator_platform
+                      AND r2.creator_user_id = r.creator_user_id
+                )
+                ON CONFLICT(platform, user_id) DO UPDATE SET
+                    recipient_id = excluded.recipient_id,
+                    campaign_id = excluded.campaign_id,
+                    status = excluded.status,
+                    error_code = excluded.error_code,
+                    error_message = excluded.error_message,
+                    attempts = excluded.attempts,
+                    manual_retries = excluded.manual_retries,
+                    sent_at = excluded.sent_at,
+                    sent_date = excluded.sent_date,
+                    next_attempt_at = excluded.next_attempt_at,
+                    updated_at = excluded.updated_at
+                """
+            )
+            self._conn.execute(
+                """
+                UPDATE email_campaigns SET status = 'cancelled',
+                    paused_reason = 'campaign UI removed',
+                    finished_at = COALESCE(finished_at, ?), updated_at = ?
+                WHERE status = 'draft'
+                """,
+                (now, now),
+            )
+
     def _migrate_cooperation_cases_v13(self, current: int) -> None:
         if current >= 13:
             return
@@ -1828,9 +1307,11 @@ class Database:
         return self.backup(f"schema-v{version}")
 
     def backup(self, label: str = "manual") -> Path:
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
         safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in label)[:60]
-        path = self.root / f"codata.sqlite.bak-{safe or 'manual'}-{stamp}"
+        path = self.root / (
+            f"codata.sqlite.bak-{safe or 'manual'}-{stamp}-{uuid.uuid4().hex[:6]}"
+        )
         target = sqlite3.connect(path)
         try:
             self._conn.backup(target)
@@ -2642,8 +2123,14 @@ class Database:
         for key, sql in queries.items():
             counts[key] = int(self._conn.execute(sql, (round_id,)).fetchone()["n"] or 0)
         cost = self._conn.execute(
-            "SELECT COALESCE(SUM(cost), 0) AS n FROM api_calls WHERE round_id = ?",
-            (round_id,),
+            """
+            SELECT COALESCE(
+                (SELECT total FROM round_cost_totals WHERE round_id = ?), 0
+            ) + COALESCE(
+                (SELECT SUM(cost) FROM api_calls WHERE round_id = ?), 0
+            ) AS n
+            """,
+            (round_id, round_id),
         ).fetchone()["n"]
         counts["cost_tokens"] = int(cost or 0)
         raw_files = [
@@ -2699,6 +2186,8 @@ class Database:
         ).fetchone()
         if active:
             raise ValueError("该轮次仍有运行中的任务，请先取消或等待结束")
+        if not force and self._round_has_live_job_process(round_id):
+            raise ValueError("该轮次仍有存活的采集进程，请先取消并确认进程结束")
         lead_links = self.lead_link_count(round_id)
         if lead_links and not force:
             raise ValueError(
@@ -2745,6 +2234,12 @@ class Database:
                 self._conn.execute(
                     "DELETE FROM creator_search WHERE round_id = ?", (str(round_id),)
                 )
+            self._conn.execute(
+                "DELETE FROM round_cost_totals WHERE round_id = ?", (round_id,)
+            )
+            self._conn.execute(
+                "DELETE FROM job_cost_totals WHERE round_id = ?", (round_id,)
+            )
             cur = self._conn.execute("DELETE FROM rounds WHERE id = ?", (round_id,))
             counts["rounds"] = max(0, cur.rowcount)
             cur = self._conn.execute(
@@ -5767,6 +5262,7 @@ class Database:
         order: str = "desc",
         page: int = 1,
         page_size: int = 50,
+        include_count: bool = True,
     ) -> dict[str, Any]:
         from_sql = ALL_ROUNDS_FROM_SQL if round_id is None else CREATOR_FROM_SQL
         where, params = self._creator_conditions(
@@ -5816,10 +5312,17 @@ class Database:
         page = max(1, int(page))
         page_size = max(1, min(500, int(page_size)))
         offset = (page - 1) * page_size
-        total = self._conn.execute(
-            f"SELECT COUNT(*) AS n {from_sql} WHERE {where}",
-            params,
-        ).fetchone()["n"]
+        total = (
+            int(
+                self._conn.execute(
+                    f"SELECT COUNT(*) AS n {from_sql} WHERE {where}",
+                    params,
+                ).fetchone()["n"]
+                or 0
+            )
+            if include_count
+            else offset + page_size
+        )
         select_sql = CREATOR_SELECT_ALL_SQL if round_id is None else CREATOR_SELECT_SQL
         rows = self._conn.execute(
             f"{select_sql} {from_sql} WHERE {where} "
@@ -5919,7 +5422,7 @@ class Database:
             FROM creator_rounds cr
             JOIN rounds r ON r.id = cr.round_id
             LEFT JOIN creators c ON c.platform = cr.platform AND c.user_id = cr.user_id
-            LEFT JOIN users u ON u.id = cr.owner_user_id
+            LEFT JOIN users u ON u.id = c.follow_up_user_id
             WHERE cr.round_id = ? AND cr.platform = ? AND cr.user_id = ?
             """,
             (round_id, platform, user_id),
@@ -5992,6 +5495,7 @@ class Database:
         order: str = "desc",
         page: int = 1,
         page_size: int = 50,
+        include_count: bool = True,
     ) -> dict[str, Any]:
         conditions: list[str] = ["1 = 1"]
         params: list[Any] = []
@@ -6049,9 +5553,17 @@ class Database:
         direction = "ASC" if str(order).lower() == "asc" else "DESC"
         page = max(1, int(page))
         page_size = max(1, min(200, int(page_size)))
-        total = self._conn.execute(
-            f"SELECT COUNT(*) AS n {LEAD_FROM_SQL} WHERE {where}", params
-        ).fetchone()["n"]
+        offset = (page - 1) * page_size
+        total = (
+            int(
+                self._conn.execute(
+                    f"SELECT COUNT(*) AS n {LEAD_FROM_SQL} WHERE {where}", params
+                ).fetchone()["n"]
+                or 0
+            )
+            if include_count
+            else offset + page_size
+        )
         rows = self._conn.execute(
             f"""
             SELECT l.id, l.platform, l.nickname, l.account_id, l.platform_handle,
@@ -9206,6 +8718,7 @@ class Database:
             "sending",
             "sent",
             "failed",
+            "unknown",
             "skipped",
             "cooldown",
             "suppressed",
@@ -9240,7 +8753,7 @@ class Database:
             [
                 f"({adopted_expr} OR e.email IS NOT NULL)",
                 "(COALESCE(NULLIF(TRIM(c.cooperation_status), ''), 'not_contacted') "
-                "= 'not_contacted' OR lr.id IS NOT NULL)",
+                "= 'not_contacted' OR s.recipient_id IS NOT NULL)",
             ]
         )
         if platform:
@@ -9269,13 +8782,6 @@ class Database:
                        ) AS rn
                 FROM creator_emails
             ),
-            latest_recipients AS (
-                SELECT r.*, ROW_NUMBER() OVER (
-                    PARTITION BY r.creator_platform, r.creator_user_id
-                    ORDER BY r.id DESC
-                ) AS rn
-                FROM email_recipients r
-            ),
             base AS (
                 SELECT c.platform, c.user_id, c.nickname, c.avatar, c.fans,
                        c.profile_url, c.follow_up_user_id,
@@ -9289,15 +8795,15 @@ class Database:
                        (SELECT COUNT(*) FROM creator_emails ce
                         WHERE ce.platform = c.platform AND ce.user_id = c.user_id)
                            AS email_count,
-                       lr.id AS recipient_id,
-                       lr.campaign_id,
-                       lr.status AS recipient_status,
-                       lr.error_code,
-                       lr.error_message,
-                       lr.attempts,
-                       lr.manual_retries,
-                       lr.sent_at AS recipient_sent_at,
-                       lr.next_attempt_at,
+                       s.recipient_id,
+                       s.campaign_id,
+                       s.status AS recipient_status,
+                       s.error_code,
+                       s.error_message,
+                       s.attempts,
+                       s.manual_retries,
+                       s.sent_at AS recipient_sent_at,
+                       s.next_attempt_at,
                        ec.status AS campaign_status,
                        ec.paused_reason,
                        ec.created_by AS campaign_created_by,
@@ -9317,10 +8823,9 @@ class Database:
                 LEFT JOIN users u ON u.id = c.follow_up_user_id
                 LEFT JOIN primary_emails e
                     ON e.platform = c.platform AND e.user_id = c.user_id AND e.rn = 1
-                LEFT JOIN latest_recipients lr
-                    ON lr.creator_platform = c.platform
-                   AND lr.creator_user_id = c.user_id AND lr.rn = 1
-                LEFT JOIN email_campaigns ec ON ec.id = lr.campaign_id
+                LEFT JOIN email_creator_state s
+                    ON s.platform = c.platform AND s.user_id = c.user_id
+                LEFT JOIN email_campaigns ec ON ec.id = s.campaign_id
                 WHERE {where}
             ),
             typed AS (
@@ -9329,6 +8834,8 @@ class Database:
                            WHEN suppressed_flag = 1 THEN 'suppressed'
                            WHEN recipient_status = 'pending' THEN 'pending'
                            WHEN recipient_status = 'sending' THEN 'sending'
+                           WHEN recipient_status = 'failed'
+                             AND error_code = 'unknown' THEN 'unknown'
                            WHEN recipient_status = 'failed' THEN 'failed'
                            WHEN recipient_status = 'sent'
                              AND (last_creator_sent_at >= ?
@@ -9341,6 +8848,16 @@ class Database:
                            WHEN recipient_status = 'sent' THEN 'sent'
                            WHEN email IS NULL THEN 'missing_email'
                            WHEN adopted_flag = 0 THEN 'not_adopted'
+                           WHEN recipient_status = 'skipped'
+                             AND COALESCE(error_code, '') <> 'cancelled'
+                             AND suppressed_flag = 0
+                             AND adopted_flag = 1
+                             AND COALESCE(NULLIF(TRIM(cooperation_status), ''),
+                                          'not_contacted') = 'not_contacted'
+                             AND email IS NOT NULL
+                             AND COALESCE(last_creator_sent_at, '') < ?
+                             AND COALESCE(last_email_sent_at, '') < ?
+                             THEN 'ready'
                            WHEN recipient_status = 'skipped'
                              AND error_code IN ('cooldown', 'creator_cooldown')
                              AND (last_creator_sent_at >= ?
@@ -9361,7 +8878,16 @@ class Database:
             email_cutoff,
             creator_cutoff,
             email_cutoff,
+            creator_cutoff,
+            email_cutoff,
         ]
+        self._conn.execute("DROP TABLE IF EXISTS temp.outbox_snapshot")
+        self._conn.execute(
+            "CREATE TEMP TABLE outbox_snapshot AS "
+            + cte
+            + " SELECT * FROM typed",
+            typed_params,
+        )
         counts = {
             name: 0
             for name in (
@@ -9370,6 +8896,7 @@ class Database:
                 "sending",
                 "sent",
                 "failed",
+                "unknown",
                 "skipped",
                 "cooldown",
                 "suppressed",
@@ -9378,47 +8905,39 @@ class Database:
             )
         }
         for row in self._conn.execute(
-            cte + " SELECT status, COUNT(*) AS n FROM typed GROUP BY status",
-            typed_params,
+            "SELECT status, COUNT(*) AS n FROM outbox_snapshot GROUP BY status"
         ).fetchall():
             counts[str(row["status"])] = int(row["n"] or 0)
         total = int(
             self._conn.execute(
-                cte
-                + " SELECT COUNT(*) AS n FROM typed "
-                + "WHERE (? = '' OR status = ?)",
-                [*typed_params, status_filter, status_filter],
+                "SELECT COUNT(*) AS n FROM outbox_snapshot "
+                "WHERE (? = '' OR status = ?)",
+                (status_filter, status_filter),
             ).fetchone()["n"]
             or 0
         )
         page = max(1, int(page))
         page_size = max(1, min(200, int(page_size)))
         rows = self._conn.execute(
-            cte
-            + """
-            SELECT * FROM typed
+            """
+            SELECT * FROM outbox_snapshot
             WHERE (? = '' OR status = ?)
             ORDER BY CASE status
                 WHEN 'ready' THEN 0
                 WHEN 'pending' THEN 1
                 WHEN 'sending' THEN 2
-                WHEN 'failed' THEN 3
-                WHEN 'missing_email' THEN 4
-                WHEN 'not_adopted' THEN 5
-                WHEN 'cooldown' THEN 6
-                WHEN 'skipped' THEN 7
-                WHEN 'sent' THEN 8
-                ELSE 9 END,
+                WHEN 'unknown' THEN 3
+                WHEN 'failed' THEN 4
+                WHEN 'missing_email' THEN 5
+                WHEN 'not_adopted' THEN 6
+                WHEN 'cooldown' THEN 7
+                WHEN 'skipped' THEN 8
+                WHEN 'sent' THEN 9
+                ELSE 10 END,
                 COALESCE(fans, 0) DESC, platform ASC, user_id ASC
             LIMIT ? OFFSET ?
             """,
-            [
-                *typed_params,
-                status_filter,
-                status_filter,
-                page_size,
-                (page - 1) * page_size,
-            ],
+            (status_filter, status_filter, page_size, (page - 1) * page_size),
         ).fetchall()
         items = []
         for row in rows:
@@ -9461,6 +8980,72 @@ class Database:
             "page_size": page_size,
             "counts": counts,
         }
+
+    def _sync_email_creator_state_locked(self, platform: str, user_id: str) -> None:
+        row = self._conn.execute(
+            """
+            SELECT * FROM email_recipients
+            WHERE creator_platform = ? AND creator_user_id = ?
+            ORDER BY id DESC LIMIT 1
+            """,
+            (str(platform), str(user_id)),
+        ).fetchone()
+        if not row:
+            self._conn.execute(
+                "DELETE FROM email_creator_state WHERE platform = ? AND user_id = ?",
+                (str(platform), str(user_id)),
+            )
+            return
+        self._conn.execute(
+            """
+            INSERT INTO email_creator_state
+            (platform, user_id, recipient_id, campaign_id, status, error_code,
+             error_message, attempts, manual_retries, sent_at, sent_date,
+             next_attempt_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(platform, user_id) DO UPDATE SET
+                recipient_id = excluded.recipient_id,
+                campaign_id = excluded.campaign_id,
+                status = excluded.status,
+                error_code = excluded.error_code,
+                error_message = excluded.error_message,
+                attempts = excluded.attempts,
+                manual_retries = excluded.manual_retries,
+                sent_at = excluded.sent_at,
+                sent_date = excluded.sent_date,
+                next_attempt_at = excluded.next_attempt_at,
+                updated_at = excluded.updated_at
+            """,
+            (
+                str(platform),
+                str(user_id),
+                int(row["id"]),
+                int(row["campaign_id"]),
+                str(row["status"]),
+                str(row["error_code"] or ""),
+                str(row["error_message"] or ""),
+                int(row["attempts"] or 0),
+                int(row["manual_retries"] or 0),
+                row["sent_at"],
+                row["sent_date"],
+                row["next_attempt_at"],
+                row["updated_at"] or utc_now(),
+            ),
+        )
+
+    def sync_email_creator_state(self, platform: str, user_id: str) -> None:
+        with self._conn:
+            self._sync_email_creator_state_locked(platform, user_id)
+
+    def sync_email_creator_state_by_recipient(self, recipient_id: int) -> None:
+        row = self._conn.execute(
+            "SELECT creator_platform, creator_user_id FROM email_recipients WHERE id = ?",
+            (int(recipient_id),),
+        ).fetchone()
+        if row:
+            self.sync_email_creator_state(
+                str(row["creator_platform"]), str(row["creator_user_id"])
+            )
 
     def email_recipient(self, recipient_id: int) -> dict[str, Any] | None:
         row = self._conn.execute(
@@ -9510,6 +9095,9 @@ class Database:
                 "finished_at = NULL, updated_at = ? WHERE id = ? AND status = 'completed'",
                 (now, int(row["campaign_id"])),
             )
+        self.sync_email_creator_state(
+            str(row["creator_platform"]), str(row["creator_user_id"])
+        )
         return int(row["campaign_id"])
 
     def cancel_email_recipient(self, recipient_id: int) -> int:
@@ -9529,6 +9117,9 @@ class Database:
                 "next_attempt_at = NULL, updated_at = ? WHERE id = ?",
                 (now, int(recipient_id)),
             )
+        self.sync_email_creator_state(
+            str(row["creator_platform"]), str(row["creator_user_id"])
+        )
         self.finish_email_campaign_if_done(int(row["campaign_id"]))
         return int(row["campaign_id"])
 
@@ -9654,6 +9245,23 @@ class Database:
                         }
                     )
                     continue
+                unknown = self._conn.execute(
+                    """
+                    SELECT 1 FROM email_recipients r
+                    WHERE r.creator_platform = ? AND r.creator_user_id = ?
+                      AND r.status = 'failed' AND r.error_code = 'unknown'
+                    LIMIT 1
+                    """,
+                    (platform, creator_user_id),
+                ).fetchone()
+                if unknown:
+                    skipped.append(
+                        {
+                            "user_id": creator_user_id,
+                            "reason": "该达人有发送结果未知的邮件，请先人工确认是否已送达",
+                        }
+                    )
+                    continue
                 suppressed = self._conn.execute(
                     "SELECT 1 FROM email_suppressions WHERE email_normalized = ?",
                     (email_value,),
@@ -9686,6 +9294,7 @@ class Database:
                         now,
                     ),
                 )
+                self._sync_email_creator_state_locked(platform, creator_user_id)
                 inserted += 1
             for item in skipped:
                 recipient = next(
@@ -9826,6 +9435,11 @@ class Database:
 
     def cancel_email_campaign(self, campaign_id: int, reason: str = "") -> None:
         now = utc_now()
+        affected_creators = self._conn.execute(
+            "SELECT DISTINCT creator_platform, creator_user_id FROM email_recipients "
+            "WHERE campaign_id = ?",
+            (int(campaign_id),),
+        ).fetchall()
         with self._conn:
             cur = self._conn.execute(
                 "UPDATE email_campaigns SET status = 'cancelled', finished_at = ?, "
@@ -9842,9 +9456,18 @@ class Database:
                     (now, int(campaign_id)),
                 )
         if cur.rowcount == 0:
-            raise ValueError("当前状态不能取消")
+            raise ValueError("当前状态不可取消")
+        for item in affected_creators:
+            self.sync_email_creator_state(
+                str(item["creator_platform"]), str(item["creator_user_id"])
+            )
 
     def delete_email_campaign(self, campaign_id: int) -> None:
+        affected_creators = self._conn.execute(
+            "SELECT DISTINCT creator_platform, creator_user_id FROM email_recipients "
+            "WHERE campaign_id = ?",
+            (int(campaign_id),),
+        ).fetchall()
         with self._conn:
             row = self._conn.execute(
                 "SELECT status FROM email_campaigns WHERE id = ?", (int(campaign_id),)
@@ -9852,12 +9475,16 @@ class Database:
             if not row:
                 raise ValueError("发件任务不存在")
             if row["status"] != "draft":
-                raise ValueError("只有草稿可以删除；已计划/已发送请取消保留记录")
+                raise ValueError("只有草稿任务可以删除；已计划/已发送任务请取消或归档记录")
             self._conn.execute(
                 "DELETE FROM email_recipients WHERE campaign_id = ?", (int(campaign_id),)
             )
             self._conn.execute(
                 "DELETE FROM email_campaigns WHERE id = ?", (int(campaign_id),)
+            )
+        for item in affected_creators:
+            self.sync_email_creator_state(
+                str(item["creator_platform"]), str(item["creator_user_id"])
             )
 
     def list_email_campaigns(
@@ -9995,6 +9622,77 @@ class Database:
                 "DELETE FROM email_suppressions WHERE id = ?", (int(suppression_id),)
             )
         return cur.rowcount > 0
+
+    def email_is_suppressed(self, email: str) -> bool:
+        normalized = normalize_email_address(email)
+        row = self._conn.execute(
+            "SELECT 1 FROM email_suppressions WHERE email_normalized = ? LIMIT 1",
+            (normalized,),
+        ).fetchone()
+        return bool(row)
+
+    def resolve_email_unknown(
+        self,
+        recipient_id: int,
+        *,
+        delivered: bool,
+        actor_user_id: int | None = None,
+    ) -> dict[str, Any]:
+        now = utc_now()
+        with self._conn:
+            row = self._conn.execute(
+                """
+                SELECT r.*, c.auto_mark_contacted, c.name AS campaign_name,
+                       c.created_by AS campaign_created_by
+                FROM email_recipients r
+                JOIN email_campaigns c ON c.id = r.campaign_id
+                WHERE r.id = ?
+                """,
+                (int(recipient_id),),
+            ).fetchone()
+            if not row:
+                raise ValueError("收件人不存在")
+            if not (
+                str(row["status"]) == "failed"
+                and str(row["error_code"] or "") == "unknown"
+            ):
+                raise ValueError("只有发送结果未知的邮件可以确认")
+            if delivered:
+                self._conn.execute(
+                    """
+                    UPDATE email_recipients SET status = 'sent', sent_at = ?,
+                        sent_date = ?, claimed_at = NULL, error_code = '',
+                        error_message = '', next_attempt_at = NULL, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (now, now[:10], now, int(recipient_id)),
+                )
+            else:
+                self._conn.execute(
+                    """
+                    UPDATE email_recipients SET status = 'failed',
+                        claimed_at = NULL, error_code = 'confirmed_not_delivered',
+                        error_message = '人工确认未送达，可手动重试',
+                        next_attempt_at = NULL, updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (now, int(recipient_id)),
+                )
+        self.sync_email_creator_state(
+            str(row["creator_platform"]), str(row["creator_user_id"])
+        )
+        if delivered and bool(row["auto_mark_contacted"]):
+            try:
+                self.mark_contacted_from_email(
+                    str(row["creator_platform"]),
+                    str(row["creator_user_id"]),
+                    note=f"人工确认已送达：{row['campaign_name'] or row['campaign_id']}",
+                    actor_user_id=actor_user_id or row["campaign_created_by"],
+                )
+            except Exception:
+                pass
+        self.finish_email_campaign_if_done(int(row["campaign_id"]))
+        return dict(row)
 
 
     def mark_contacted_from_email(
@@ -10322,6 +10020,11 @@ class Database:
                 "WHERE email_normalized = ? AND status = 'pending'",
                 (normalized,),
             ).fetchall()
+            affected_creators = self._conn.execute(
+                "SELECT DISTINCT creator_platform, creator_user_id FROM email_recipients "
+                "WHERE email_normalized = ? AND status = 'pending'",
+                (normalized,),
+            ).fetchall()
             skipped_cur = self._conn.execute(
                 "UPDATE email_recipients SET status = 'skipped', claimed_at = NULL, "
                 "error_code = 'unsubscribed', error_message = '用户通过邮件退订', "
@@ -10333,6 +10036,10 @@ class Database:
         for item in affected:
             if item["campaign_id"] is not None:
                 self.finish_email_campaign_if_done(int(item["campaign_id"]))
+        for item in affected_creators:
+            self.sync_email_creator_state(
+                str(item["creator_platform"]), str(item["creator_user_id"])
+            )
         return {
             "email": row["email"],
             "already_used": bool(row["used_at"]),

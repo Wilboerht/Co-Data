@@ -8,6 +8,7 @@ from .api import DataFlowAPI, RnoteAPI, XHS_COST
 from .client import DataFlowClient, ProviderError, RnoteClient
 from .config import Settings
 from .normalize import as_int, normalize_rnote_user, normalize_search_item, normalize_user_info
+from .normalize_platform import normalize_user_search_item_platform
 from .platforms import PlatformProviderRuntime, Price, Registry, load_registry
 from .storage import as_items, unwrap_data
 
@@ -33,6 +34,11 @@ class Provider:
     label = ""
     platform = "xhs"
     supports_balance = True
+    supports_user_search = False
+    supports_share_link = False
+    supports_share_text_profile = False
+    supports_profile_by_id = False
+    search_page_size = 20
     search_path = ""
     user_path = ""
     search_cost_tokens = 0
@@ -43,7 +49,18 @@ class Provider:
     def search(self, keyword: str, page: int, state: dict[str, str]) -> SearchResponse:
         raise NotImplementedError
 
+    def search_users(
+        self, keyword: str, page: int = 1, state: dict[str, str] | None = None
+    ) -> SearchResponse:
+        raise NotImplementedError
+
     def user(self, user_id: str, profile_url: str = "") -> Any:
+        raise NotImplementedError
+
+    def user_by_id(self, user_id: str) -> Any:
+        return self.user(user_id)
+
+    def resolve_share_link(self, url: str) -> dict[str, Any]:
         raise NotImplementedError
 
     def balance(self) -> BalanceResponse:
@@ -51,6 +68,9 @@ class Provider:
 
     def normalize_search(self, item: Any) -> tuple[dict[str, Any], dict[str, Any] | None]:
         return normalize_search_item(item)
+
+    def normalize_user_search_item(self, item: Any) -> dict[str, Any]:
+        return normalize_user_search_item_platform(item, self.platform)
 
     def normalize_user(self, payload: Any, user_id: str) -> dict[str, Any]:
         raise NotImplementedError

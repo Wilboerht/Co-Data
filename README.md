@@ -104,3 +104,7 @@ npm --prefix frontend test                    # frontend interaction tests
 - Only collect publicly available data and follow each provider's terms of service.
 - For public deployment, use Nginx + HTTPS and see `deploy/README.md`.
 - `start_lan.bat` serves plain HTTP on the LAN for trusted networks only; it injects the current private IPv4s into the Host/Origin allowlists and adds a LAN-scoped firewall rule. Use HTTPS or a private tunnel for anything beyond a trusted office LAN.
+- Release platforms are Xiaohongshu and Douyin. Bilibili, Zhihu and Instagram stay in the codebase but are disabled in `config/platforms.json` until their provider contracts are smoke-tested.
+- All members can edit reviews and cooperation; follow-up ownership is a responsibility marker, not an edit lock. Permanent delete, restore and system settings remain admin-only.
+- Providers marked `auto_eligible` are the only ones the automatic selector may use. Unverified providers remain manually selectable until a live smoke test records their real response fixtures.
+- Automatic outreach requires `CODATA_PUBLIC_URL`; the API refuses to queue or schedule email without it so every message carries a working unsubscribe link. Optional `CODATA_SMTP_ALLOWED_HOSTS` and `CODATA_EMAIL_ALLOWED_FROM_DOMAINS` restrict SMTP hosts and sender identity.

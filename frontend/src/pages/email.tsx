@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
@@ -124,6 +124,7 @@ const OUTBOX_STATUS: Record<
   sending: { label: "发送中", className: "border-violet-200 bg-violet-50 text-violet-700" },
   sent: { label: "已发送", className: "border-slate-200 bg-slate-50 text-slate-600" },
   failed: { label: "失败", className: "border-rose-200 bg-rose-50 text-rose-700" },
+  unknown: { label: "待确认", className: "border-rose-200 bg-rose-50 text-rose-700" },
   skipped: { label: "已跳过", className: "border-amber-200 bg-amber-50 text-amber-700" },
   cooldown: { label: "冷却中", className: "border-amber-200 bg-amber-50 text-amber-700" },
   suppressed: { label: "已退订", className: "border-rose-200 bg-rose-50 text-rose-700" },
@@ -214,6 +215,9 @@ function outboxBadge(status: string) {
 }
 
 function outboxNote(item: EmailOutboxItem) {
+  if (item.status === "unknown") {
+    return item.error_message || "发送结果未知，请先人工确认是否已送达";
+  }
   if (item.status === "failed") {
     return item.error_message || "发送失败，可重试";
   }
@@ -228,7 +232,7 @@ function outboxNote(item: EmailOutboxItem) {
       ? `最近发送 ${fmtDateTime(item.last_sent_at)}`
       : "已发送";
   }
-  if (item.status === "cooldown" || item.cooldown_until) {
+  if (item.status === "cooldown") {
     const reason = item.cooldown_reason === "creator" ? "达人" : "邮箱";
     return item.cooldown_until
       ? `${reason}冷却至 ${fmtDateTime(item.cooldown_until)}`
@@ -394,6 +398,7 @@ export function EmailPage() {
   const [testRecipient, setTestRecipient] = useState("");
 
   const [search, setSearch] = useState("");
+  const [searchInput, setSearchInput] = useState("");
   const [platform, setPlatform] = useState("all");
   const [owner, setOwner] = useState("all");
   const [roundId, setRoundId] = useState("all");
@@ -401,6 +406,15 @@ export function EmailPage() {
   const [page, setPage] = useState(1);
   const [selected, setSelected] = useState<Record<string, EmailOutboxItem>>({});
   const [emailDrafts, setEmailDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearch(searchInput.trim());
+      setPage(1);
+      setSelected({});
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
   const accountsQuery = useQuery({
     queryKey: ["email-accounts"],
@@ -457,6 +471,13 @@ export function EmailPage() {
   });
 
   const accounts = accountsQuery.data?.items ?? [];
+  useEffect(() => {
+    if (!selectedAccountId) return;
+    if (!accounts.some((account) => String(account.id) === selectedAccountId)) {
+      setSelectedAccountId("");
+      setSelected({});
+    }
+  }, [accounts, selectedAccountId]);
   const activeAccountId =
     selectedAccountId || (accounts[0] ? String(accounts[0].id) : "");
   const activeAccount = accounts.find(
@@ -588,6 +609,8 @@ export function EmailPage() {
   const deleteAccountMutation = useMutation({
     mutationFn: (accountId: number) => api.deleteEmailAccount(accountId),
     onSuccess: async () => {
+      setSelectedAccountId("");
+      setSelected({});
       toast.success("发件账号已删除");
       await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
     },
@@ -643,21 +666,21 @@ export function EmailPage() {
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "重试失败"),
   });
-  const campaignActionMutation = useMutation({
-    mutationFn: ({ campaignId, action }: { campaignId: number; action: "pause" | "resume" }) =>
-      action === "pause"
-        ? api.pauseEmailCampaign(campaignId)
-        : api.resumeEmailCampaign(campaignId),
-    onSuccess: async (_result, { action }) => {
-      toast.success(
-        action === "pause"
-          ? "活动已暂停；正在 SMTP 发送的一封可能仍会完成"
-          : "活动已恢复，将按账号最新策略发送",
-      );
+  const resolveUnknownMutation = useMutation({
+    mutationFn: ({
+      recipientId,
+      delivered,
+    }: {
+      recipientId: number;
+      delivered: boolean;
+    }) => api.resolveEmailUnknown(recipientId, delivered),
+    onSuccess: async (_result, { delivered }) => {
+      toast.success(delivered ? "已确认送达" : "已确认未送达，可手动重试");
+      setSelected({});
       await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
     },
     onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "活动操作失败"),
+      toast.error(error instanceof Error ? error.message : "确认失败"),
   });
   const cancelMutation = useMutation({
     mutationFn: (recipientId: number) => api.cancelEmailOutbox(recipientId),
@@ -685,8 +708,11 @@ export function EmailPage() {
       setSelected({});
       await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
     },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "批量取消失败"),
+    onError: async (error) => {
+      toast.error(error instanceof Error ? error.message : "批量取消失败");
+      setSelected({});
+      await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
+    },
   });
   const saveEmailMutation = useMutation({
     mutationFn: ({ item, email }: { item: EmailOutboxItem; email: string }) =>
@@ -764,6 +790,7 @@ export function EmailPage() {
 
   const resetFilters = () => {
     setSearch("");
+    setSearchInput("");
     setPlatform("all");
     setOwner("all");
     setRoundId("all");
@@ -1111,11 +1138,9 @@ export function EmailPage() {
                 <Label htmlFor="outbox-search">搜索</Label>
                 <Input
                   id="outbox-search"
-                  value={search}
+                  value={searchInput}
                   onChange={(event) => {
-                    setSearch(event.target.value);
-                    setPage(1);
-                    setSelected({});
+                    setSearchInput(event.target.value);
                   }}
                   placeholder="昵称、账号或邮箱"
                 />
@@ -1292,7 +1317,7 @@ export function EmailPage() {
                             if (value === true) {
                               setSelected((current) => {
                                 const next = { ...current };
-                                readyItems.forEach((item) => {
+                                selectableItems.forEach((item) => {
                                   next[`${item.platform}|${item.user_id}`] = item;
                                 });
                                 return next;
@@ -1391,24 +1416,6 @@ export function EmailPage() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end gap-1">
-                              {item.can_manage && item.status === "pending" && item.campaign_id &&
-                              (item.campaign_status === "scheduled" ||
-                                item.campaign_status === "sending" ||
-                                item.campaign_status === "paused") ? (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={campaignActionMutation.isPending}
-                                  onClick={() =>
-                                    campaignActionMutation.mutate({
-                                      campaignId: item.campaign_id as number,
-                                      action: item.campaign_status === "paused" ? "resume" : "pause",
-                                    })
-                                  }
-                                >
-                                  {item.campaign_status === "paused" ? "恢复" : "暂停"}
-                                </Button>
-                              ) : null}
                               {item.status === "ready" && item.email ? (
                                 <Button
                                   size="sm"
@@ -1429,6 +1436,35 @@ export function EmailPage() {
                                 >
                                   取消
                                 </Button>
+                              ) : item.can_manage && item.status === "unknown" && item.recipient_id ? (
+                                <div className="flex gap-1">
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() =>
+                                      resolveUnknownMutation.mutate({
+                                        recipientId: item.recipient_id as number,
+                                        delivered: true,
+                                      })
+                                    }
+                                    disabled={resolveUnknownMutation.isPending}
+                                  >
+                                    已送达
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() =>
+                                      resolveUnknownMutation.mutate({
+                                        recipientId: item.recipient_id as number,
+                                        delivered: false,
+                                      })
+                                    }
+                                    disabled={resolveUnknownMutation.isPending}
+                                  >
+                                    未送达
+                                  </Button>
+                                </div>
                               ) : item.can_manage && item.status === "failed" && item.recipient_id ? (
                                 <Button
                                   size="sm"
@@ -1436,7 +1472,7 @@ export function EmailPage() {
                                   onClick={() => retryItem(item)}
                                   disabled={retryMutation.isPending}
                                 >
-                                  {item.error_code === "unknown" ? "核实重试" : "重试"}
+                                  重试
                                 </Button>
                               ) : (
                                 <span className="text-xs text-muted-foreground">—</span>

@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import math
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -45,7 +44,10 @@ def _cell_int(value: Any) -> int | None:
     text = _cell_text(value)
     if not text:
         return None
-    return as_int(text)
+    parsed = as_int(text)
+    if parsed == 0 and not any(ch.isdigit() for ch in text):
+        return None
+    return parsed
 
 
 def _out(text: str = "") -> None:
@@ -458,7 +460,7 @@ def cmd_import_excel(settings: Any, args: argparse.Namespace) -> None:
     if notes_sheet is not None:
         for _, row in notes_sheet.iterrows():
             if _cell_text(row.iloc[0]) == "生成时间":
-                generated_at = _cell_text(row.iloc[1])
+                generated_at = _cell_text(row.iloc[1])[:10]
                 break
     keyword = args.keyword or "护肤"
     category = args.category or keyword
@@ -488,6 +490,10 @@ def cmd_import_excel(settings: Any, args: argparse.Namespace) -> None:
                 continue
             platform = LABEL_TO_PLATFORM.get(sheet_name, "other")
             for index, row in frame.iterrows():
+                row_platform = LABEL_TO_PLATFORM.get(
+                    _cell_text(row.get("平台")), platform
+                )
+                platform = row_platform
                 nickname = _cell_text(row.get("昵称"))
                 if not nickname:
                     continue

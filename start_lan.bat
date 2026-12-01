@@ -59,7 +59,7 @@ set "CODATA_COOKIE_SECURE=false"
 netsh advfirewall firewall show rule name="%RULE_NAME%" >nul 2>nul
 if errorlevel 1 (
     echo [0/4] Adding Windows Firewall rule ^(LAN only^), please accept the UAC prompt...
-    powershell -NoProfile -Command "Start-Process -Verb RunAs -WindowStyle Hidden -FilePath netsh.exe -ArgumentList 'advfirewall','firewall','add','rule','name=%RULE_NAME%','dir=in','action=allow','protocol=TCP','localport=%PORT%','remoteip=localsubnet'"
+    powershell -NoProfile -Command "Start-Process -Verb RunAs -WindowStyle Hidden -FilePath netsh.exe -ArgumentList 'advfirewall','firewall','add','rule','name=%RULE_NAME%','dir=in','action=allow','protocol=TCP','localport=%PORT%','remoteip=localsubnet','profile=private'"
     echo       If the UAC prompt was declined, other devices cannot connect; re-run and accept it.
     echo.
 )
@@ -112,6 +112,7 @@ echo   Local: http://127.0.0.1:%PORT%
 for %%i in (!LAN_URL_LIST!) do echo   LAN:   %%i
 echo.
 echo Share a LAN URL above. Every user needs an account created in User Management.
+echo [WARN] LAN mode uses plain HTTP. Use it only on a trusted office network.
 echo Keep this window open; close it to stop the panel.
 echo.
 start "" /b powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 3; Start-Process 'http://127.0.0.1:%PORT%'"

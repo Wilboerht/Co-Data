@@ -67,6 +67,8 @@ export function CreatorSheet({
   const canCollect = user?.role === "admin" || Boolean(user?.can_collect);
   const { refreshRounds } = useRound();
   const dirtyRef = useRef(false);
+  const bypassGuardRef = useRef(false);
+  const [dirty, setDirty] = useState(false);
   const [activeRoundId, setActiveRoundId] = useState(roundId);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const [switchConfirmOpen, setSwitchConfirmOpen] = useState(false);
@@ -97,6 +99,7 @@ export function CreatorSheet({
     }
     onClose();
   };
+  useUnsavedGuard(dirty, "有未保存的标注，确定离开当前页面？", bypassGuardRef);
 
   return (
     <Sheet open onOpenChange={(open) => { if (!open) requestClose(); }}>
@@ -174,7 +177,10 @@ export function CreatorSheet({
               await refreshRounds();
               queryClient.setQueryData(["creator", activeRoundId, platform, userId], updated);
             }}
-            onDirtyChange={(dirty) => { dirtyRef.current = dirty; }}
+              onDirtyChange={(value) => {
+                dirtyRef.current = value;
+                setDirty(value);
+              }}
           />
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
@@ -196,6 +202,8 @@ export function CreatorSheet({
                 onClick={() => {
                   setCloseConfirmOpen(false);
                   dirtyRef.current = false;
+                  setDirty(false);
+                  bypassGuardRef.current = true;
                   onClose();
                 }}
               >
@@ -335,7 +343,6 @@ function CreatorDetailForm({
   useEffect(() => {
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
-  useUnsavedGuard(dirty, "有未保存的标注，确定离开当前页面？");
 
   const mutation = useMutation({
     mutationFn: () => {

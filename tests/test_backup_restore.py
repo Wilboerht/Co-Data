@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from codata.admin_cli import _backup, _restore, _verify_backup
+from codata.admin_cli import _backup, _backup_drill, _restore, _verify_backup
 from codata.config import Settings
 from codata.db import Database
 
@@ -101,6 +101,14 @@ class BackupRestoreTests(unittest.TestCase):
         )
         self.assertTrue(
             list(self.data.glob("codata.sqlite.bak-restore-before-*"))
+        )
+
+    def test_backup_drill_restores_into_temp_directory(self) -> None:
+        _backup_drill(
+            self.db,
+            self.settings,
+            project_root=self.root,
+            runtime_env=self.runtime_env,
         )
 
     def test_verify_detects_missing_file(self) -> None:

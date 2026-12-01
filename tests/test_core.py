@@ -67,6 +67,23 @@ class ConfigTests(unittest.TestCase):
                 self.assertEqual(loaded.token, "runtime")
                 self.assertEqual(config.runtime_env_path(), runtime)
 
+    def test_email_cooldown_zero_disables_cooldown(self) -> None:
+        with patch.dict(
+            os.environ,
+            {
+                "CODATA_EMAIL_COOLDOWN_DAYS": "0",
+                "CODATA_EMAIL_CREATOR_COOLDOWN_DAYS": "0",
+            },
+        ):
+            loaded = config.load_settings(require_credentials=False)
+        self.assertEqual(loaded.email_cooldown_days, 0)
+        self.assertEqual(loaded.email_creator_cooldown_days, 0)
+
+    def test_email_cooldown_invalid_negative_rejected(self) -> None:
+        with patch.dict(os.environ, {"CODATA_EMAIL_COOLDOWN_DAYS": "-1"}):
+            with self.assertRaises(SystemExit):
+                config.load_settings(require_credentials=False)
+
 
 if __name__ == "__main__":
     unittest.main()

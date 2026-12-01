@@ -182,6 +182,7 @@
         },
         "justoneapi": {
           "enabled": true,
+          "auto_eligible": false,
           "search": {
             "path": "/api/xiaohongshu/search-note/v2",
             "cost": "0.01",
@@ -195,6 +196,7 @@
         },
         "socialdatax": {
           "enabled": true,
+          "auto_eligible": false,
           "search": {
             "path": "/socialdatax/api/v1/xhs/note/search",
             "cost": "0.1",
@@ -208,6 +210,7 @@
         },
         "redfox": {
           "enabled": true,
+          "auto_eligible": false,
           "search": {
             "path": "/story/api/xhsUser/searchArticle",
             "cost": "0.04",
@@ -242,7 +245,7 @@
         "tikhub": {
           "enabled": true,
           "search": {
-            "path": "/api/v1/douyin/search/fetch_general_search_v2",
+            "path": "/api/v1/douyin/search/fetch_general_search_v1",
             "cost": "0.01",
             "currency": "USD"
           },
@@ -254,6 +257,7 @@
         },
         "justoneapi": {
           "enabled": true,
+          "auto_eligible": false,
           "search": {
             "path": "/api/douyin/search-video/v4",
             "cost": "0.01",
@@ -267,6 +271,7 @@
         },
         "socialdatax": {
           "enabled": true,
+          "auto_eligible": false,
           "search": {
             "path": "/socialdatax/api/v1/douyin/video/search",
             "cost": "0.1",
@@ -280,6 +285,7 @@
         },
         "redfox": {
           "enabled": true,
+          "auto_eligible": false,
           "search": {
             "path": "/story/api/dyData/searchArticle",
             "cost": "0.04",
@@ -295,7 +301,7 @@
     },
     "bilibili": {
       "label": "B站",
-      "enabled": true,
+      "enabled": false,
       "default_provider": "cheapest",
       "providers": {
         "everyinfra": {
@@ -315,7 +321,7 @@
     },
     "zhihu": {
       "label": "知乎",
-      "enabled": true,
+      "enabled": false,
       "default_provider": "cheapest",
       "providers": {
         "everyinfra": {
@@ -335,7 +341,7 @@
     },
     "instagram": {
       "label": "Instagram",
-      "enabled": true,
+      "enabled": false,
       "default_provider": "cheapest",
       "providers": {
         "everyinfra": {

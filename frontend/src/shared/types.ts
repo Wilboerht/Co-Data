@@ -624,6 +624,7 @@ export interface EmailOutboxItem {
     | "sending"
     | "sent"
     | "failed"
+    | "unknown"
     | "skipped"
     | "cooldown"
     | "suppressed"

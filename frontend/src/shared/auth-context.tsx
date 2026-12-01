@@ -14,10 +14,12 @@ import type { AuthUser } from "./types";
 type AuthContextValue = {
   user: AuthUser | null;
   loading: boolean;
+  error: string | null;
   login: (username: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   refresh: () => Promise<void>;
+  retry: () => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -26,10 +28,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const clear = useCallback(() => {
     setUser(null);
     setCsrfToken("");
+    setError(null);
     queryClient.clear();
   }, [queryClient]);
 
@@ -39,13 +43,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (result.user) {
         setUser(result.user);
         setCsrfToken(result.csrf_token);
+        setError(null);
       } else {
         clear();
       }
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 401) clear();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clear();
+        return;
+      }
+      setError(err instanceof Error ? err.message : "无法连接服务");
+      throw err;
     }
   }, [clear]);
+
+  const retry = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await refresh();
+    } catch {
+      // refresh 已写入错误状态
+    } finally {
+      setLoading(false);
+    }
+  }, [refresh]);
 
   useEffect(() => {
     let active = true;
@@ -60,8 +82,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           clear();
         }
       })
-      .catch(() => {
-        if (active) clear();
+      .catch((err) => {
+        if (!active) return;
+        if (err instanceof ApiError && err.status === 401) {
+          clear();
+        } else {
+          setError(err instanceof Error ? err.message : "无法连接服务");
+        }
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -83,6 +110,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       queryClient.clear();
       setUser(result.user);
       setCsrfToken(result.csrf_token);
+      setError(null);
     },
     [queryClient],
   );
@@ -104,8 +132,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, loading, login, logout, changePassword, refresh }),
-    [user, loading, login, logout, changePassword, refresh],
+    () => ({
+      user,
+      loading,
+      error,
+      login,
+      logout,
+      changePassword,
+      refresh,
+      retry,
+    }),
+    [user, loading, error, login, logout, changePassword, refresh, retry],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

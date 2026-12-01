@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LoaderCircle, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { useMutation } from "@tanstack/react-query";
@@ -274,6 +274,10 @@ export function BulkLeadDialog({
   const [fileName, setFileName] = useState("");
   const [result, setResult] = useState<BulkResult | null>(null);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    if (open) setPlatform(defaultPlatform);
+  }, [open, defaultPlatform]);
 
   const parsed = useMemo(() => parseLeadText(text, platforms, platform), [text, platforms, platform]);
 

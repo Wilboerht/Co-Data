@@ -388,6 +388,52 @@ class ProviderTests(unittest.TestCase):
             provider.user("u-every")
             self.assertEqual(seen[0]["platform"], "xiaohongshu")
             self.assertEqual(seen[0]["action"], "search")
+            self.assertEqual(seen[0]["params"]["page_token"], "")
+        finally:
+            provider.close()
+
+    def test_everyinfra_douyin_user_search(self) -> None:
+        settings = Settings(host="", token="", output_dir=Path("data"))
+        with patch.dict(os.environ, {"EVERYINFRA_API_KEY": "every-key"}):
+            registry = load_registry(settings)
+            option = registry.platforms["douyin"].providers["everyinfra"]
+            provider = EveryInfraProvider(settings, option, "douyin")
+        seen: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(__import__("json").loads(request.content or b"{}"))
+            return httpx.Response(
+                200,
+                json={
+                    "platform": "douyin",
+                    "action": "creator_search",
+                    "results": [
+                        {
+                            "user_id": "MS4wLjABAAAAexample-sec-uid",
+                            "douyin_id": "dy12345",
+                            "nickname": "抖音达人",
+                            "follower_count": 1000,
+                            "avatar_url": "https://p26.douyinpic.com/avatar.jpg",
+                            "url": "https://www.douyin.com/user/MS4wLjABAAAAexample-sec-uid",
+                        }
+                    ],
+                },
+            )
+
+        provider.client._client.close()
+        provider.client._client = httpx.Client(
+            base_url="https://api.everyinfra.com",
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            result = provider.search_users("dy12345")
+            self.assertEqual(len(result.items), 1)
+            card = provider.normalize_user_search_item(result.items[0])
+            self.assertEqual(card["user_id"], "MS4wLjABAAAAexample-sec-uid")
+            self.assertEqual(card["red_id"], "dy12345")
+            self.assertEqual(card["nickname"], "抖音达人")
+            self.assertEqual(seen[0]["platform"], "douyin")
+            self.assertEqual(seen[0]["action"], "creator_search")
         finally:
             provider.close()
 

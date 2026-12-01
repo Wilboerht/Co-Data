@@ -20,7 +20,13 @@ from codata.normalize import (
     normalize_tier_label,
     normalize_user_info,
 )
-from codata.normalize_platform import as_timestamp, normalize_user_platform
+from codata.normalize_platform import (
+    as_timestamp,
+    normalize_douyin_user,
+    normalize_search_item_platform,
+    normalize_user_platform,
+    normalize_user_search_item_platform,
+)
 from helpers import search_item, user_payload
 
 
@@ -119,6 +125,72 @@ class NormalizeTests(unittest.TestCase):
         )
         self.assertEqual(account, "u1")
         self.assertEqual(profile, "https://www.xiaohongshu.com/user/profile/u1")
+
+    def test_douyin_flat_search_and_user_search(self) -> None:
+        note, author = normalize_search_item_platform(
+            {
+                "id": "7635624004494435825",
+                "url": "https://www.douyin.com/video/7635624004494435825",
+                "text": "城市骑行 #骑行",
+                "like_count": 1578935,
+                "comment_count": 26631,
+                "share_count": 228957,
+                "collect_count": 117174,
+                "author_id": "MS4wLjABAAAAexample-sec-uid",
+                "author_uid": "123456789",
+                "author_name": "骑行达人",
+                "author_douyin_id": "dy12345",
+                "author_avatar_url": "https://p26.douyinpic.com/avatar.jpg",
+                "author_follower_count": 9028,
+                "posted_at": "2026-05-03T11:20:52+00:00",
+                "hashtags": ["骑行"],
+                "platform": "douyin",
+            },
+            "douyin",
+        )
+        self.assertEqual(note["platform"], "douyin")
+        self.assertEqual(note["note_id"], "7635624004494435825")
+        self.assertEqual(note["liked"], 1578935)
+        self.assertIsNotNone(author)
+        self.assertEqual(author["user_id"], "MS4wLjABAAAAexample-sec-uid")
+        self.assertEqual(author["red_id"], "dy12345")
+        self.assertEqual(author["avatar"], "https://p26.douyinpic.com/avatar.jpg")
+
+        user = normalize_douyin_user(
+            {
+                "results": {
+                    "user_id": "MS4wLjABAAAAexample-sec-uid",
+                    "douyin_id": "dy12345",
+                    "nickname": "骑行达人",
+                    "follower_count": 48341,
+                    "following_count": 21,
+                    "like_count": 91585,
+                    "video_count": 210,
+                    "avatar_url": "https://p26.douyinpic.com/avatar.jpg",
+                }
+            },
+            "MS4wLjABAAAAexample-sec-uid",
+        )
+        self.assertEqual(user["user_id"], "MS4wLjABAAAAexample-sec-uid")
+        self.assertEqual(user["red_id"], "dy12345")
+        self.assertEqual(user["fans"], 48341)
+        self.assertEqual(user["liked"], 91585)
+        self.assertEqual(user["posted"], 210)
+
+        card = normalize_user_search_item_platform(
+            {
+                "user_id": "MS4wLjABAAAAexample-sec-uid",
+                "douyin_id": "dy12345",
+                "nickname": "骑行达人",
+                "follower_count": 48341,
+                "avatar_url": "https://p26.douyinpic.com/avatar.jpg",
+                "url": "https://www.douyin.com/user/MS4wLjABAAAAexample-sec-uid",
+            },
+            "douyin",
+        )
+        self.assertEqual(card["user_id"], "MS4wLjABAAAAexample-sec-uid")
+        self.assertEqual(card["red_id"], "dy12345")
+        self.assertEqual(card["fans"], 48341)
 
 
 if __name__ == "__main__":

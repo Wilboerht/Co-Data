@@ -857,13 +857,19 @@ function CaseDetail({
                   className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2 py-1.5 text-xs"
                 >
                   <div className="min-w-0">
-                    <a
-                      href={attachment.download_url}
-                      className="inline-flex max-w-full items-center gap-1 font-medium underline underline-offset-4"
-                    >
-                      <span className="truncate">{attachment.original_name}</span>
-                      <ExternalLink className="size-3 shrink-0" />
-                    </a>
+                    {safeHttpUrl(attachment.download_url) ? (
+                      <a
+                        href={safeHttpUrl(attachment.download_url)}
+                        className="inline-flex max-w-full items-center gap-1 font-medium underline underline-offset-4"
+                      >
+                        <span className="truncate">{attachment.original_name}</span>
+                        <ExternalLink className="size-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <span className="inline-flex max-w-full items-center gap-1 font-medium">
+                        <span className="truncate">{attachment.original_name}</span>
+                      </span>
+                    )}
                     <span className="ml-1 text-muted-foreground">
                       {attachment.category_label} · {formatSize(attachment.size_bytes)}
                       {attachment.description ? ` · ${attachment.description}` : ""}

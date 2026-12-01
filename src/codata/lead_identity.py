@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from .client import ProviderError
 from .config import Settings
 from .db import Database
 from .identity import (
@@ -93,7 +92,7 @@ def _search_user_by_handle(
     lead_id: int,
     round_id: int | None,
 ) -> tuple[dict[str, Any] | None, dict[str, Any], str]:
-    keyword = (nickname or handle).strip()
+    keyword = (handle or nickname).strip().lstrip("@")
     empty_cost = {
         "tokens": 0,
         "attempts": 0,
@@ -103,15 +102,73 @@ def _search_user_by_handle(
     }
     if not keyword:
         return None, empty_cost, "缺少可用于搜索的昵称或账号"
+    if getattr(provider, "supports_user_search", False):
+        try:
+            response = call_provider(
+                db,
+                provider,
+                "search_users",
+                lambda: provider.search_users(keyword, 1, {}),
+                params={"keyword": keyword, "page": 1},
+                round_id=round_id,
+                label=f"lead{lead_id}_user_search_{provider_id}_{keyword}",
+            )
+        except Exception as exc:
+            estimated = provider_call_cost(provider, "search_users")
+            cost = {
+                "tokens": 0,
+                "attempts": estimated["attempts"],
+                "native": 0.0,
+                "estimated_tokens": estimated["tokens"],
+                "currency": estimated["currency"],
+            }
+            return None, cost, str(exc)[:500]
+        cost = provider_call_cost(provider, "search_users")
+        cost["estimated_tokens"] = cost["tokens"]
+        for item in getattr(response, "items", []) or []:
+            try:
+                candidate = provider.normalize_user_search_item(item)
+            except Exception:
+                continue
+            if not isinstance(candidate, dict):
+                continue
+            red_id = normalize_account_id(
+                platform, str(candidate.get("red_id") or "")
+            )
+            user_id = normalize_account_id(
+                platform, str(candidate.get("user_id") or "")
+            )
+            if handle and user_id and user_id.casefold() == handle.casefold():
+                return {
+                    "user_id": user_id,
+                    "red_id": red_id,
+                    "nickname": str(candidate.get("nickname") or ""),
+                    "profile_url": str(candidate.get("profile_url") or ""),
+                }, cost, ""
+            if handle and red_id and red_id.casefold() == handle.casefold() and user_id:
+                return {
+                    "user_id": user_id,
+                    "red_id": red_id,
+                    "nickname": str(candidate.get("nickname") or ""),
+                    "profile_url": str(candidate.get("profile_url") or ""),
+                }, cost, ""
+        return None, cost, ""
+    if platform != "xhs":
+        return (
+            None,
+            empty_cost,
+            "当前服务商不支持按平台账号搜索用户，请填写主页 URL 或平台用户 ID",
+        )
+    legacy_keyword = (nickname or handle).strip()
     try:
         response = call_provider(
             db,
             provider,
             "search",
-            lambda: provider.search(keyword, 1, {}),
-            params={"keyword": keyword, "page": 1},
+            lambda: provider.search(legacy_keyword, 1, {}),
+            params={"keyword": legacy_keyword, "page": 1},
             round_id=round_id,
-            label=f"lead{lead_id}_resolve_{provider_id}_{keyword}",
+            label=f"lead{lead_id}_resolve_{provider_id}_{legacy_keyword}",
         )
     except Exception as exc:
         estimated = provider_call_cost(provider, "search")
@@ -151,15 +208,40 @@ def _search_user_by_handle(
     return None, cost, ""
 
 
-def _provider_for(db: Database, settings: Settings, platform: str, provider_code: str):
+def _provider_for(
+    db: Database,
+    settings: Settings,
+    platform: str,
+    provider_code: str,
+    *,
+    capability: str | None = None,
+):
     registry = load_registry(settings)
     if provider_code in {"auto", "cheapest", "default"}:
+        if capability and hasattr(registry, "options"):
+            for option in registry.options(platform):
+                if not option.ready:
+                    continue
+                candidate = build_provider(settings, option, platform)
+                if bool(getattr(candidate, capability, False)):
+                    return candidate
+                candidate.close()
+            raise ValueError("没有支持该操作的服务商，请检查服务商配置")
         option = registry.cheapest_user(platform)
         if option is None:
             raise ValueError("没有可用的采集服务商，请先在设置中配置")
     else:
         option = registry.resolve(platform, provider_code)
-    return build_provider(settings, option, platform)
+    provider = build_provider(settings, option, platform)
+    if (
+        capability
+        and hasattr(registry, "options")
+        and not bool(getattr(provider, capability, False))
+    ):
+        label = getattr(provider, "label", getattr(provider, "provider_id", ""))
+        provider.close()
+        raise ValueError(f"服务商 {label} 不支持该操作")
+    return provider
 
 
 def resolve_lead_identity(
@@ -174,14 +256,36 @@ def resolve_lead_identity(
 ) -> dict[str, Any]:
     lead_id = int(lead["id"])
     platform = str(lead.get("platform") or "xhs").strip().lower()
-    requested_user_id = normalize_account_id(
+    raw_account = normalize_account_id(
         platform,
         lead.get("account_id") if account_id is None else account_id,
     )
-    requested_handle = normalize_account_id(
+    raw_handle = normalize_account_id(
         platform,
         lead.get("platform_handle") if platform_handle is None else platform_handle,
     )
+    requested_user_id = ""
+    requested_handle = ""
+    requested_numeric_id = ""
+    if platform == "douyin":
+        if raw_account and raw_account.upper().startswith("MS4") and len(raw_account) >= 20:
+            requested_user_id = raw_account
+        elif raw_account and raw_account.isdigit():
+            requested_numeric_id = raw_account
+            requested_handle = raw_handle
+        elif raw_account:
+            requested_handle = raw_account
+        if raw_handle:
+            requested_handle = raw_handle
+    else:
+        if raw_account and (
+            platform != "xhs" or is_probable_user_id(platform, raw_account)
+        ):
+            requested_user_id = raw_account
+        elif raw_account:
+            requested_handle = raw_account
+        if raw_handle:
+            requested_handle = raw_handle
     requested_profile = str(
         lead.get("profile_url") if profile_url is None else profile_url
     ).strip()
@@ -193,17 +297,22 @@ def resolve_lead_identity(
         if profile_id and (platform != "xhs" or is_probable_user_id(platform, profile_id))
         else ""
     )
-    if profile_candidate:
-        candidate = profile_candidate
-    else:
-        candidate = requested_user_id or requested_handle
-        if not candidate and requested_profile:
-            candidate = normalize_account_id(platform, requested_profile)
+    requested_handle = requested_handle.lstrip("@").strip()
+    if profile_candidate and not requested_user_id:
+        requested_user_id = profile_candidate
+    candidate = (
+        requested_user_id
+        or requested_numeric_id
+        or requested_handle
+        or profile_candidate
+    )
+    short_link = requested_profile if requested_profile and not profile_id else ""
     result: dict[str, Any] = {
         "lead_id": lead_id,
         "platform": platform,
         "requested_user_id": requested_user_id,
         "requested_handle": requested_handle,
+        "requested_numeric_id": requested_numeric_id,
         "requested_profile_url": requested_profile,
         "resolved_user_id": "",
         "resolved_handle": "",
@@ -226,11 +335,35 @@ def resolve_lead_identity(
         "fetched": None,
         "checked_at": utc_now(),
     }
-    if not candidate:
+    if not candidate and not short_link:
         result["note"] = "缺少账号 ID、平台账号或主页 URL"
         return result
 
-    provider = _provider_for(db, settings, platform, provider_code)
+    capability = None
+    if not candidate and short_link:
+        capability = (
+            "supports_share_text_profile"
+            if platform == "xhs"
+            else "supports_share_link"
+        )
+    elif candidate and not requested_user_id and not requested_numeric_id:
+        capability = "supports_user_search"
+    elif requested_numeric_id:
+        capability = "supports_profile_by_id"
+    try:
+        provider = _provider_for(
+            db, settings, platform, provider_code, capability=capability
+        )
+    except ValueError as exc:
+        if capability == "supports_user_search" and platform == "xhs":
+            provider = _provider_for(
+                db, settings, platform, provider_code, capability=None
+            )
+        elif capability:
+            result.update(status="not_found", note=str(exc)[:500])
+            return result
+        else:
+            raise
     provider_id = provider.provider_id
     result["provider"] = provider_id
     round_id = _lead_round_id(db, lead)
@@ -242,19 +375,114 @@ def resolve_lead_identity(
     search_matched_handle = ""
     search_nickname = ""
     try:
-        kind = (
-            "user_id"
-            if (profile_candidate and candidate == profile_candidate)
-            or (requested_user_id and candidate == requested_user_id)
-            else _candidate_kind(platform, candidate)
-        )
-        if kind == "handle":
-            if platform != "xhs":
+        if not candidate and short_link:
+            kind = "short_link"
+        elif requested_user_id and candidate == requested_user_id:
+            kind = "user_id"
+        elif requested_numeric_id and candidate == requested_numeric_id:
+            kind = "numeric_id"
+        elif profile_candidate and candidate == profile_candidate:
+            kind = "user_id"
+        else:
+            kind = _candidate_kind(platform, candidate)
+        if kind == "short_link":
+            if platform == "xhs":
+                if not getattr(provider, "supports_share_text_profile", False):
+                    result.update(
+                        status="not_found",
+                        note="当前服务商不支持解析小红书短链，请粘贴完整主页链接",
+                    )
+                    return result
+                try:
+                    payload = call_provider(
+                        db,
+                        provider,
+                        "user",
+                        lambda: provider.user("", short_link),
+                        params={"share_text": short_link},
+                        round_id=round_id,
+                        label=f"lead{lead_id}_share_link_{provider_id}",
+                    )
+                    card = provider.normalize_user(payload, "")
+                    resolved_value = str(card.get("user_id") or "")
+                except Exception as exc:
+                    estimated = provider_call_cost(provider, "user")
+                    result.update(
+                        status="error",
+                        note=str(exc)[:500],
+                        error=str(exc)[:1000],
+                        estimated_cost=estimated["tokens"],
+                        attempts=estimated["attempts"],
+                    )
+                    return result
+                if not resolved_value:
+                    result.update(
+                        status="not_found",
+                        note="小红书短链未解析出用户 ID，请粘贴完整主页链接",
+                    )
+                    return result
+                candidate = resolved_value
+                result["resolution"] = "short_link"
+                link_cost = provider_call_cost(provider, "user")
+                total_cost += int(link_cost.get("tokens") or 0)
+                total_native += float(link_cost.get("native") or 0)
+                total_estimated += int(link_cost.get("tokens") or 0)
+                total_attempts += int(link_cost.get("attempts") or 0)
+                total_currency = str(link_cost.get("currency") or total_currency)
+                result["search_cost"] = int(link_cost.get("tokens") or 0)
+                kind = "user_id"
+            elif platform == "douyin":
+                if not getattr(provider, "supports_share_link", False):
+                    result.update(
+                        status="not_found",
+                        note="当前服务商不支持解析抖音短链，请粘贴完整主页链接或 secUid",
+                    )
+                    return result
+                try:
+                    resolved_link = call_provider(
+                        db,
+                        provider,
+                        "share_link",
+                        lambda: provider.resolve_share_link(short_link),
+                        params={"url": short_link},
+                        round_id=round_id,
+                        label=f"lead{lead_id}_share_link_{provider_id}",
+                    )
+                except Exception as exc:
+                    estimated = provider_call_cost(provider, "share_link")
+                    result.update(
+                        status="error",
+                        note=str(exc)[:500],
+                        error=str(exc)[:1000],
+                        estimated_cost=estimated["tokens"],
+                        attempts=estimated["attempts"],
+                    )
+                    return result
+                resolved_kind = str(resolved_link.get("kind") or "")
+                resolved_value = str(resolved_link.get("id") or "")
+                if resolved_kind != "user" or not resolved_value:
+                    result.update(
+                        status="not_found",
+                        note="该短链不是达人主页，请粘贴抖音主页链接或 secUid",
+                    )
+                    return result
+                candidate = resolved_value
+                result["resolution"] = "short_link"
+                link_cost = provider_call_cost(provider, "share_link")
+                total_cost += int(link_cost.get("tokens") or 0)
+                total_native += float(link_cost.get("native") or 0)
+                total_estimated += int(link_cost.get("tokens") or 0)
+                total_attempts += int(link_cost.get("attempts") or 0)
+                total_currency = str(link_cost.get("currency") or total_currency)
+                result["search_cost"] = int(link_cost.get("tokens") or 0)
+                kind = "user_id"
+            else:
                 result.update(
                     status="not_found",
-                    note="该平台需要平台用户 ID 或主页 URL，无法直接用平台账号查询",
+                    note="当前平台不支持解析该短链，请粘贴完整主页链接",
                 )
                 return result
+        if kind == "handle":
             resolved, search_cost, search_error = _search_user_by_handle(
                 db,
                 provider,
@@ -276,7 +504,11 @@ def resolve_lead_identity(
                 result.update(
                     status="error" if search_error else "not_found",
                     note=search_error
-                    or "小红书号未能在搜索结果中解析为用户 ID；请填写主页 URL 或平台用户 ID",
+                    or (
+                        "小红书号未能在搜索结果中解析为用户 ID；请填写主页 URL 或平台用户 ID"
+                        if platform == "xhs"
+                        else "未找到该平台账号对应的用户；请填写主页 URL 或平台用户 ID"
+                    ),
                     error=search_error,
                     cost=total_cost,
                     cost_native=total_native,
@@ -305,8 +537,14 @@ def resolve_lead_identity(
                 db,
                 provider,
                 "user",
-                lambda: provider.user(candidate, requested_profile),
-                params={"userId": candidate},
+                (
+                    (lambda: provider.user_by_id(candidate))
+                    if kind == "numeric_id"
+                    else (lambda: provider.user(candidate, requested_profile))
+                ),
+                params={
+                    "uid" if kind == "numeric_id" else "userId": candidate
+                },
                 round_id=round_id,
                 label=f"lead{lead_id}_verify_{provider_id}_{candidate}",
             )
@@ -367,39 +605,70 @@ def resolve_lead_identity(
         if not fetched_profile:
             fetched_profile = canonical
         confidence = "none"
-        if (
-            search_matched_handle
-            and requested_handle
-            and search_matched_handle.casefold() == requested_handle.casefold()
-        ):
-            confidence = "platform_handle"
-        elif requested_user_id and fetched_id and requested_user_id == fetched_id:
-            confidence = "account_id"
-        elif requested_handle and fetched_handle and requested_handle == fetched_handle:
-            confidence = "platform_handle"
-        elif requested_handle and fetched_id and requested_handle == fetched_id:
-            confidence = "platform_handle"
+        conflict = ""
+        if requested_user_id and fetched_id and requested_user_id != fetched_id:
+            conflict = "线索账号 ID 与抓取结果不一致"
         elif (
-            requested_profile
-            and fetched_profile
-            and normalize_identity(platform, "", requested_profile)[1]
-            == normalize_identity(platform, fetched_id, fetched_profile)[1]
+            requested_handle
+            and fetched_handle
+            and requested_handle.casefold() != fetched_handle.casefold()
         ):
-            confidence = "profile_url"
-        elif _nickname_key(lead.get("nickname")) and _nickname_key(
-            fetched.get("nickname")
-        ) == _nickname_key(lead.get("nickname")):
-            confidence = "nickname"
-
-        if confidence in {"account_id", "platform_handle", "profile_url"}:
-            status = "verified"
-            note = "身份一致"
-        elif confidence == "nickname":
+            conflict = "线索平台账号与抓取结果不一致"
+        if conflict:
             status = "mismatch"
-            note = "仅昵称一致，需要人工确认"
+            note = conflict
         else:
-            status = "mismatch"
-            note = "抓取结果与线索账号不一致"
+            if (
+                requested_numeric_id
+                and not requested_user_id
+                and not requested_handle
+                and fetched_id
+            ):
+                confidence = "account_id"
+            elif requested_user_id and fetched_id and requested_user_id == fetched_id:
+                confidence = "account_id"
+            elif (
+                requested_handle
+                and fetched_handle
+                and requested_handle.casefold() == fetched_handle.casefold()
+            ):
+                confidence = "platform_handle"
+            elif (
+                requested_handle
+                and fetched_id
+                and requested_handle.casefold() == fetched_id.casefold()
+            ):
+                confidence = "platform_handle"
+            elif (
+                search_matched_handle
+                and requested_handle
+                and search_matched_handle.casefold()
+                == requested_handle.casefold()
+            ):
+                confidence = "platform_handle"
+            elif resolution == "short_link" and fetched_id:
+                confidence = "profile_url"
+            elif (
+                requested_profile
+                and fetched_profile
+                and normalize_identity(platform, "", requested_profile)[1]
+                == normalize_identity(platform, fetched_id, fetched_profile)[1]
+            ):
+                confidence = "profile_url"
+            elif _nickname_key(lead.get("nickname")) and _nickname_key(
+                fetched.get("nickname")
+            ) == _nickname_key(lead.get("nickname")):
+                confidence = "nickname"
+
+            if confidence in {"account_id", "platform_handle", "profile_url"}:
+                status = "verified"
+                note = "身份一致"
+            elif confidence == "nickname":
+                status = "mismatch"
+                note = "仅昵称一致，需要人工确认"
+            else:
+                status = "mismatch"
+                note = "抓取结果与线索账号不一致"
         resolved_nickname = str(fetched.get("nickname") or "") or search_nickname
         result.update(
             resolved_user_id=fetched_id,

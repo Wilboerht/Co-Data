@@ -26,6 +26,16 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _env_nonnegative_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    value = int(raw.strip())
+    if value < 0:
+        raise SystemExit(f"{name} 必须是非负整数: {raw}")
+    return value
+
+
 @dataclass(frozen=True)
 class Settings:
     host: str
@@ -185,11 +195,9 @@ def load_settings(require_credentials: bool = True) -> Settings:
         usd_cny=float(os.getenv("CODATA_USD_CNY", "7.2")),
         token_cny=float(os.getenv("CODATA_TOKEN_CNY", "0.001")),
         provider_trust_env=_env_bool("CODATA_PROVIDER_TRUST_ENV", False),
-        email_cooldown_days=max(
-            0, int(os.getenv("CODATA_EMAIL_COOLDOWN_DAYS", "30") or 30)
-        ),
-        email_creator_cooldown_days=max(
-            0, int(os.getenv("CODATA_EMAIL_CREATOR_COOLDOWN_DAYS", "90") or 90)
+        email_cooldown_days=_env_nonnegative_int("CODATA_EMAIL_COOLDOWN_DAYS", 30),
+        email_creator_cooldown_days=_env_nonnegative_int(
+            "CODATA_EMAIL_CREATOR_COOLDOWN_DAYS", 90
         ),
         public_url=os.getenv("CODATA_PUBLIC_URL", "").strip().rstrip("/"),
     )

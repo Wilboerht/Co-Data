@@ -293,7 +293,7 @@ export function DashboardPage() {
         </>
       ),
       icon: CheckCircle2,
-      href: withRound("/creators", selectedRoundId, { only_unenriched: "true" }),
+      href: withRound("/creators", selectedRoundId, {}),
     },
     {
       label: "已采用",

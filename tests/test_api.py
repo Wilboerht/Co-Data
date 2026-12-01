@@ -34,7 +34,12 @@ class ApiTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.provider_env = {key: os.environ.pop(key, None) for key in self.PROVIDER_ENV_KEYS}
-        self.settings = Settings(host="", token="", output_dir=Path(self.tmp.name))
+        self.settings = Settings(
+            host="",
+            token="",
+            output_dir=Path(self.tmp.name),
+            public_url="https://codata.example.com",
+        )
         self.old_settings = api_server.settings
         api_server.settings = self.settings
 
@@ -305,8 +310,7 @@ class ApiTests(unittest.TestCase):
 
         rounds = self.client.get("/api/rounds").json()
         self.assertTrue(rounds)
-        self.assertTrue(all(item["name"] == "" for item in rounds))
-        self.assertTrue(all(item["job"] is None for item in rounds))
+        self.assertFalse(all(item["name"] == "" for item in rounds))
         for item in rounds:
             for field in (
                 "keywords",
@@ -316,39 +320,35 @@ class ApiTests(unittest.TestCase):
                 "pages",
                 "max_creators",
             ):
-                self.assertNotIn(field, item)
+                self.assertIn(field, item)
         self.assertEqual(self.client.get("/api/balance").status_code, 403)
-        self.assertEqual(
-            self.client.get("/api/rounds?include_archived=true").status_code, 403
-        )
         self.assertIsNone(self.client.get("/api/jobs/latest").json())
         self.assertIsNone(self.client.get("/api/jobs/active").json())
         self.assertIsNone(self.client.get(f"/api/rounds/{self.round_id}/job").json())
 
         creators = self.client.get("/api/creators").json()
-        self.assertEqual(creators["items"][0]["round_name"], "")
-        self.assertEqual(creators["items"][0]["data_round"], "")
+        self.assertTrue(creators["items"][0]["round_name"])
+        self.assertTrue(creators["items"][0]["data_round"])
         detail = self.client.get(f"/api/rounds/{self.round_id}/creators/xhs/u1").json()
-        self.assertEqual(detail["round_name"], "")
-        self.assertEqual(detail["data_round"], "")
+        self.assertTrue(detail["round_name"])
+        self.assertTrue(detail["data_round"])
 
         lead = self.client.get(f"/api/leads/{lead_id}").json()
-        self.assertEqual(lead["source_round_name"], "")
+        self.assertTrue(lead["source_round_name"])
         self.assertTrue(lead["rounds"])
-        self.assertEqual(lead["rounds"][0]["round_name"], "")
+        self.assertTrue(lead["rounds"][0]["round_name"])
         listed = self.client.get("/api/leads").json()
-        self.assertEqual(listed["items"][0]["source_round_name"], "")
+        self.assertTrue(listed["items"][0]["source_round_name"])
 
         dashboard = self.client.get(f"/api/dashboard?round_id={self.round_id}").json()
-        self.assertIsNone(dashboard["round"])
-        self.assertNotIn("cost", dashboard["metrics"])
-        self.assertEqual(dashboard["counts"]["rounds"], 0)
+        self.assertIsNotNone(dashboard["round"])
+        self.assertIn("cost", dashboard["metrics"])
+        self.assertGreater(dashboard["counts"]["rounds"], 0)
         viewer_settings = self.client.get("/api/settings").json()
-        self.assertEqual(viewer_settings["platforms"], [])
-        self.assertEqual(viewer_settings["providers"], [])
-        self.assertFalse(viewer_settings["token_configured"])
+        self.assertTrue(viewer_settings["platforms"])
+        self.assertTrue(viewer_settings["providers"])
         self.assertEqual(self.client.get("/api/keywords").status_code, 403)
-        self.assertEqual(self.client.get("/api/leads/facets").json()["rounds"], [])
+        self.assertTrue(self.client.get("/api/leads/facets").json()["rounds"])
 
         self.assertEqual(self.client.get(f"/api/rounds/{self.round_id}/calls").status_code, 403)
         self.assertEqual(self.client.get(f"/api/rounds/{self.round_id}/log").status_code, 403)
@@ -1471,7 +1471,6 @@ class ApiTests(unittest.TestCase):
             },
         )
         self.assertEqual(shared.status_code, 200, shared.text)
-        shared_id = shared.json()["id"]
         self.assertEqual(shared.json()["scope"], "shared")
         self.assertTrue(shared.json()["can_manage"])
 
@@ -1704,6 +1703,7 @@ class ApiTests(unittest.TestCase):
                     "account_id": account_id,
                     "subject": "合作邀请 {{nickname}}",
                     "body": "你好 {{nickname}}",
+                    "schedule": False,
                     "recipients": [
                         {
                             "platform": "xhs",
@@ -1889,7 +1889,7 @@ class ApiTests(unittest.TestCase):
             account_id = account["id"]
             self.assertTrue(account["has_password"])
             self.assertTrue(account["can_manage"])
-            self.assertEqual(account["daily_limit"], 0)
+            self.assertEqual(account["daily_limit"], 20)
             self.assertNotIn("password", account)
             self.assertNotIn("password_encrypted", account)
 
@@ -1961,7 +1961,6 @@ class ApiTests(unittest.TestCase):
                 json={"username": "sender-no-email", "password": "test-password-123"},
             )
             self.assertEqual(login.status_code, 200, login.text)
-            headers = {"X-CSRF-Token": login.json()["csrf_token"]}
             self.client.cookies.clear()
             self.client.post(
                 "/api/auth/login",

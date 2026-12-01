@@ -3,13 +3,11 @@ from __future__ import annotations
 import json
 import logging
 import random
-import threading
 import time
 import uuid
 from datetime import datetime, timezone
 from email.utils import make_msgid
 from logging.handlers import RotatingFileHandler
-from pathlib import Path
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
@@ -42,6 +40,19 @@ def _parse_time(value: str, default: str) -> tuple[int, int]:
 def _campaign_timezone(campaign: dict[str, Any]) -> ZoneInfo | None:
     try:
         return ZoneInfo(str(campaign.get("timezone") or "Asia/Shanghai"))
+    except Exception:
+        return None
+
+
+def _account_timezone(campaign: dict[str, Any]) -> ZoneInfo | None:
+    try:
+        return ZoneInfo(
+            str(
+                campaign.get("account_timezone")
+                or campaign.get("timezone")
+                or "Asia/Shanghai"
+            )
+        )
     except Exception:
         return None
 
@@ -116,7 +127,10 @@ def _recently_emailed_creator(
         """
         SELECT 1 FROM email_recipients r
         WHERE r.creator_platform = ? AND r.creator_user_id = ?
-          AND r.status = 'sent' AND r.sent_at IS NOT NULL AND r.sent_at >= ?
+          AND (r.status = 'sent'
+               OR (r.status = 'failed' AND r.error_code = 'unknown'))
+          AND COALESCE(r.sent_at, r.last_attempt_at) IS NOT NULL
+          AND COALESCE(r.sent_at, r.last_attempt_at) >= ?
           AND r.campaign_id <> ?
         LIMIT 1
         """,
@@ -125,20 +139,22 @@ def _recently_emailed_creator(
     return bool(row)
 
 
-def _last_sent_at(db: Database, *, campaign_id: int | None, account_id: int | None) -> datetime | None:
+def _last_attempt_at(
+    db: Database, *, campaign_id: int | None, account_id: int | None
+) -> datetime | None:
     if campaign_id is not None:
         row = db._conn.execute(
-            "SELECT MAX(sent_at) AS last FROM email_recipients "
-            "WHERE campaign_id = ? AND status = 'sent'",
+            "SELECT MAX(COALESCE(last_attempt_at, sent_at)) AS last "
+            "FROM email_recipients WHERE campaign_id = ?",
             (int(campaign_id),),
         ).fetchone()
     else:
         row = db._conn.execute(
             """
-            SELECT MAX(r.sent_at) AS last
+            SELECT MAX(COALESCE(r.last_attempt_at, r.sent_at)) AS last
             FROM email_recipients r
             JOIN email_campaigns c ON c.id = r.campaign_id
-            WHERE c.account_id = ? AND r.status = 'sent'
+            WHERE c.account_id = ?
             """,
             (int(account_id or 0),),
         ).fetchone()
@@ -165,7 +181,8 @@ def _campaign_ready(
         return False, "尚未到计划开始时间"
     if not _within_window(campaign, tz, now):
         return False, "不在发送时段"
-    local_today = now.astimezone(tz).date().isoformat()
+    account_tz = _account_timezone(campaign) or tz
+    local_today = now.astimezone(account_tz).date().isoformat()
     raw_daily_limit = campaign.get("daily_limit")
     daily_limit = 20 if raw_daily_limit is None else max(0, int(raw_daily_limit))
     if (
@@ -184,7 +201,7 @@ def _campaign_ready(
         return False, "已达到账号每日上限"
     interval = max(1, int(campaign.get("interval_seconds") or 60))
     jitter = max(0, int(campaign.get("jitter_seconds") or 0))
-    last_campaign = _last_sent_at(
+    last_campaign = _last_attempt_at(
         db, campaign_id=int(campaign["id"]), account_id=None
     )
     if last_campaign is not None and (now - last_campaign).total_seconds() < interval:
@@ -192,7 +209,7 @@ def _campaign_ready(
     account_interval = max(
         interval, int(campaign.get("account_min_interval") or 60)
     )
-    last_account = _last_sent_at(
+    last_account = _last_attempt_at(
         db, campaign_id=None, account_id=int(campaign["account_id"])
     )
     if last_account is not None and (
@@ -219,8 +236,11 @@ def _recently_emailed(
         """
         SELECT 1
         FROM email_recipients r
-        WHERE r.email_normalized = ? AND r.status = 'sent'
-          AND r.sent_at IS NOT NULL AND r.sent_at >= ?
+        WHERE r.email_normalized = ?
+          AND (r.status = 'sent'
+               OR (r.status = 'failed' AND r.error_code = 'unknown'))
+          AND COALESCE(r.sent_at, r.last_attempt_at) IS NOT NULL
+          AND COALESCE(r.sent_at, r.last_attempt_at) >= ?
           AND r.campaign_id <> ?
         LIMIT 1
         """,
@@ -289,6 +309,9 @@ def _claim_recipient(
         )
         if changed.rowcount == 0:
             return None
+        db._sync_email_creator_state_locked(
+            str(row["creator_platform"]), str(row["creator_user_id"])
+        )
     claimed = dict(row)
     claimed["attempts"] = int(row["attempts"] or 0) + 1
     claimed["status"] = "sending"
@@ -305,6 +328,7 @@ def _update_recipient(db: Database, recipient_id: int, **fields: Any) -> None:
             f"UPDATE email_recipients SET {sets} WHERE id = ?",
             [*fields.values(), int(recipient_id)],
         )
+    db.sync_email_creator_state_by_recipient(int(recipient_id))
 
 
 def _record_delivery_updates(
@@ -448,7 +472,7 @@ def _send_one(
     if headers:
         send_kwargs["headers"] = headers
     sender(account, password, **send_kwargs)
-    tz = _campaign_timezone(campaign)
+    tz = _account_timezone(campaign) or _campaign_timezone(campaign)
     sent_date = (now.astimezone(tz) if tz else now).date().isoformat()
     try:
         with db.transaction():
@@ -469,9 +493,26 @@ def _send_one(
             recipient["id"],
             exc_info=True,
         )
+        try:
+            _update_recipient(
+                db,
+                int(recipient["id"]),
+                status="failed",
+                claimed_at=None,
+                error_code="unknown",
+                error_message="SMTP 已接受，但本地发送状态保存失败，请人工确认是否送达",
+                next_attempt_at=None,
+            )
+        except Exception:
+            logger.exception(
+                "failed to record unknown state for recipient %s", recipient["id"]
+            )
         if isinstance(exc, EmailDeliveryStateError):
             raise
         raise EmailDeliveryStateError("SMTP 已返回成功，但发送状态保存失败") from exc
+    db.sync_email_creator_state(
+        str(recipient["creator_platform"]), str(recipient["creator_user_id"])
+    )
     _record_delivery_updates(db, campaign, recipient, message_id)
     return message_id
 
@@ -484,7 +525,6 @@ def _handle_failure(
     attempts: int,
     now: datetime,
 ) -> str:
-    now_iso = now.isoformat()
     kind = getattr(exc, "kind", "transient")
     message = str(exc)[:500]
     if kind == "auth":
@@ -498,6 +538,21 @@ def _handle_failure(
             status="pending",
             claimed_at=None,
             error_code="auth",
+            error_message=message,
+            next_attempt_at=None,
+        )
+        outcome = "paused"
+    elif kind == "config":
+        db.pause_email_campaign(
+            int(campaign["id"]),
+            "发件配置错误，请检查 SMTP 主机/端口/加密方式后恢复",
+        )
+        _update_recipient(
+            db,
+            int(recipient["id"]),
+            status="pending",
+            claimed_at=None,
+            error_code="config",
             error_message=message,
             next_attempt_at=None,
         )
@@ -557,7 +612,8 @@ def _recover_stuck(db: Database, now: datetime) -> int:
     )
     with db._conn:
         rows = db._conn.execute(
-            "SELECT DISTINCT campaign_id FROM email_recipients "
+            "SELECT DISTINCT campaign_id, creator_platform, creator_user_id "
+            "FROM email_recipients "
             "WHERE status = 'sending' AND claimed_at IS NOT NULL AND claimed_at < ?",
             (cutoff,),
         ).fetchall()
@@ -570,6 +626,9 @@ def _recover_stuck(db: Database, now: datetime) -> int:
         )
         changed = max(0, cur.rowcount)
     for row in rows:
+        db.sync_email_creator_state(
+            str(row["creator_platform"]), str(row["creator_user_id"])
+        )
         db.finish_email_campaign_if_done(int(row["campaign_id"]))
     return changed
 
@@ -647,7 +706,9 @@ def run_once(
                 window_start=campaign["account_window_start"],
                 window_end=campaign["account_window_end"],
                 weekdays=campaign["account_weekdays"],
+                interval_seconds=campaign["account_min_interval"],
                 jitter_seconds=campaign["account_jitter_seconds"],
+                daily_limit=campaign["account_daily_limit"],
                 auto_mark_contacted=campaign["account_auto_mark_contacted"],
             )
         if not bool(campaign.get("account_enabled")):
@@ -853,12 +914,12 @@ def run_once(
             if outcome == "paused":
                 blocked_accounts.add(account_id)
         except Exception as exc:  # pragma: no cover - defensive
-            logger.exception("email send crashed before SMTP acceptance: %s", exc)
+            logger.exception("email send failed with an unexpected error: %s", exc)
             outcome = _handle_failure(
                 db,
                 campaign,
                 recipient,
-                EmailSendError(f"内部错误: {exc}"),
+                EmailSendError(f"内部错误，发送结果未知: {exc}", kind="unknown"),
                 int(recipient["attempts"]),
                 now,
             )

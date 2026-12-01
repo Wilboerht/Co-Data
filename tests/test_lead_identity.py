@@ -268,6 +268,96 @@ class LeadIdentityTests(unittest.TestCase):
         self.assertEqual(result["resolved_user_id"], sec_uid)
         self.assertEqual(provider.user_calls, [sec_uid])
 
+    def test_douyin_handle_resolves_via_user_search(self) -> None:
+        sec_uid = "MS4wLjABAAAAdouyin-handle-secuid"
+        lead_id = self.db.create_lead(
+            platform="douyin",
+            nickname="抖音达人",
+            platform_handle="dy12345",
+            source_round_id=self.round_id,
+        )
+        provider = FakeProvider(
+            {
+                "code": 200,
+                "data": {
+                    "sec_uid": sec_uid,
+                    "unique_id": "dy12345",
+                    "nickname": "抖音达人",
+                    "follower_count": 1000,
+                },
+            }
+        )
+        provider.platform = "douyin"
+        provider.supports_user_search = True
+
+        def search_users(keyword: str, page: int = 1, state=None) -> SearchResponse:
+            provider.client.last_attempts = 1
+            provider.client.last_cost = provider.search_cost_tokens
+            provider.search_calls.append(keyword)
+            return SearchResponse(
+                payload={},
+                items=[
+                    {
+                        "user_id": sec_uid,
+                        "douyin_id": "dy12345",
+                        "nickname": "抖音达人",
+                    }
+                ],
+                state={},
+            )
+
+        provider.search_users = search_users
+        provider.normalize_user_search_item = lambda item: {
+            "platform": "douyin",
+            "user_id": item["user_id"],
+            "red_id": item.get("douyin_id") or "",
+            "nickname": item.get("nickname") or "",
+            "avatar": "",
+            "fans": None,
+            "profile_url": f"https://www.douyin.com/user/{item['user_id']}",
+        }
+        provider.normalize_user = lambda payload, user_id: normalize_user_platform(
+            "douyin", payload, user_id
+        )
+        patches = self._patched(provider=provider)
+        with patches[0], patches[1]:
+            result = verify_lead_identity(self.db, self.settings, lead_id)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["resolved_user_id"], sec_uid)
+        self.assertEqual(result["confidence"], "platform_handle")
+        self.assertEqual(provider.search_calls, ["dy12345"])
+        self.assertEqual(provider.user_calls, [sec_uid])
+
+    def test_douyin_strong_id_conflict_is_mismatch(self) -> None:
+        requested = "MS4wLjABAAAArequested-secuid"
+        fetched = "MS4wLjABAAAAfetched-secuid"
+        lead_id = self.db.create_lead(
+            platform="douyin",
+            nickname="抖音达人",
+            account_id=requested,
+            platform_handle="dy12345",
+            source_round_id=self.round_id,
+        )
+        provider = FakeProvider(
+            {
+                "code": 200,
+                "data": {
+                    "sec_uid": fetched,
+                    "unique_id": "dy12345",
+                    "nickname": "抖音达人",
+                },
+            }
+        )
+        provider.platform = "douyin"
+        provider.normalize_user = lambda payload, user_id: normalize_user_platform(
+            "douyin", payload, user_id
+        )
+        patches = self._patched(provider=provider)
+        with patches[0], patches[1]:
+            result = verify_lead_identity(self.db, self.settings, lead_id)
+        self.assertEqual(result["status"], "mismatch")
+        self.assertIn("账号 ID", result["note"])
+
     def test_profile_failure_preserves_successful_search_cost(self) -> None:
         lead_id = self.db.create_lead(
             platform="xhs",

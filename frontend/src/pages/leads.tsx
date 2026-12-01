@@ -74,7 +74,7 @@ function useDebounced<T>(value: T, delay = 300) {
   return next;
 }
 
-const DEFAULT_STATUS_FILTER = ["unverified", "verifying"];
+const DEFAULT_STATUS_FILTER: string[] = [];
 
 export function hasQuickConvertIdentity(
   lead: Pick<Lead, "status" | "account_id" | "platform_handle" | "profile_url">,
@@ -359,7 +359,7 @@ export function LeadsPage() {
     <Page>
       <PageHeader
         title="线索库"
-        description={`共 ${fmtNumber(total)} 条线索 · 待核实和待补全线索都从这里进入`}
+        description={`共 ${fmtNumber(total)} 条线索 · 默认展示全部状态`}
         actions={
           <>
             {canEditLeads ? (

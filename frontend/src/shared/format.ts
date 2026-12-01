@@ -14,7 +14,10 @@ export function fmtDate(value: number | null | undefined): string {
 
 export function fmtDateOnly(value: string | null | undefined): string {
   if (!value) return "—";
-  const date = new Date(value);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  const date = match
+    ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    : new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return date.toLocaleDateString("zh-CN");
 }

@@ -12,8 +12,6 @@ import type {
   CreatorEmail,
   EmailAccount,
   EmailAccountInput,
-  EmailCampaign,
-  EmailCampaignDetail,
   EmailRecipient,
   EmailOutboxItem,
   EmailOutboxResponse,
@@ -744,6 +742,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ confirm_unknown: confirmUnknown }),
     }),
+  resolveEmailUnknown: (recipientId: number, delivered: boolean) =>
+    request<{ ok: boolean; delivered: boolean }>(
+      `/email/outbox/${recipientId}/resolve`,
+      {
+        method: "POST",
+        body: JSON.stringify({ delivered }),
+      },
+    ),
   cancelEmailOutbox: (recipientId: number) =>
     request<{ ok: boolean }>(`/email/outbox/${recipientId}/cancel`, {
       method: "POST",
@@ -795,86 +801,7 @@ export const api = {
       page_size: number;
     }>(`/email/targets?${params.toString()}`);
   },
-  previewEmailCampaign: (payload: {
-    subject: string;
-    body: string;
-    platform?: string;
-    user_id?: string;
-  }) =>
-    request<{ subject: string; body: string; context: Record<string, string> }>(
-      "/email/campaigns/preview",
-      { method: "POST", body: JSON.stringify(payload) },
-    ),
-  listEmailCampaigns: () =>
-    request<{ items: EmailCampaign[] }>("/email/campaigns"),
-  createEmailCampaign: (payload: {
-    name: string;
-    account_id: number;
-    subject: string;
-    body: string;
-    scheduled_start?: string | null;
-    schedule?: boolean;
-    timezone: string;
-    window_start: string;
-    window_end: string;
-    weekdays: number[];
-    interval_seconds: number;
-    jitter_seconds: number;
-    daily_limit: number;
-    auto_mark_contacted: boolean;
-    recipients: { platform: string; user_id: string; email: string; nickname?: string }[];
-  }) =>
-    request<EmailCampaign>("/email/campaigns", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  getEmailCampaign: (campaignId: number, params?: { status?: string; page?: number; pageSize?: number }) => {
-    const search = new URLSearchParams();
-    if (params?.status) search.set("status", params.status);
-    search.set("page", String(params?.page ?? 1));
-    search.set("page_size", String(params?.pageSize ?? 100));
-    return request<EmailCampaignDetail>(
-      `/email/campaigns/${campaignId}?${search.toString()}`,
-    );
-  },
-  scheduleEmailCampaign: (
-    campaignId: number,
-    payload: {
-      scheduled_start?: string | null;
-      timezone: string;
-      window_start: string;
-      window_end: string;
-      weekdays: number[];
-      interval_seconds: number;
-      jitter_seconds: number;
-      daily_limit: number;
-    },
-  ) =>
-    request<EmailCampaign>(`/email/campaigns/${campaignId}/schedule`, {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
-  pauseEmailCampaign: (campaignId: number) =>
-    request<EmailCampaign>(`/email/campaigns/${campaignId}/pause`, {
-      method: "POST",
-    }),
-  resumeEmailCampaign: (campaignId: number) =>
-    request<EmailCampaign>(`/email/campaigns/${campaignId}/resume`, {
-      method: "POST",
-    }),
-  retryFailedEmailRecipients: (campaignId: number, confirmUnknown = false) =>
-    request<EmailCampaign & { retried: number }>(
-      `/email/campaigns/${campaignId}/retry-failed`,
-      { method: "POST", body: JSON.stringify({ confirm_unknown: confirmUnknown }) },
-    ),
-  cancelEmailCampaign: (campaignId: number) =>
-    request<EmailCampaign>(`/email/campaigns/${campaignId}/cancel`, {
-      method: "POST",
-    }),
-  deleteEmailCampaign: (campaignId: number) =>
-    request<{ deleted: boolean }>(`/email/campaigns/${campaignId}`, {
-      method: "DELETE",
-    }),
+
   getEmailSuppressions: () =>
     request<{ items: EmailSuppression[] }>("/email/suppressions"),
   addEmailSuppression: (payload: { email: string; reason?: string }) =>

@@ -111,7 +111,6 @@ def _metric(item: dict[str, Any], *keys: str) -> int:
         first_dict(item.get("statistics"), item.get("stats")),
         first_dict(item.get("stat")),
         first_dict(item.get("counts")),
-        first_dict(item.get("author_stats"), item.get("authorStats")),
     ]
     for key in keys:
         for container in containers:
@@ -174,11 +173,15 @@ def _author_id(item: dict[str, Any], user: dict[str, Any], platform: str) -> str
         return _id_str(
             user.get("sec_uid"),
             user.get("secUid"),
+            user.get("sec_user_id"),
+            user.get("secUserId"),
             user.get("uid"),
             user.get("user_id"),
             user.get("userId"),
             item.get("sec_uid"),
             item.get("secUid"),
+            item.get("sec_user_id"),
+            item.get("author_sec_uid"),
             item.get("authorId"),
             item.get("author_id"),
             item.get("author_uid"),
@@ -206,6 +209,12 @@ def _avatar(item: dict[str, Any], user: dict[str, Any]) -> str:
         user.get("avatar"),
         user.get("avatar_url"),
         user.get("avatarUrl"),
+        user.get("avatar_thumb"),
+        user.get("avatarThumb"),
+        user.get("avatar_medium"),
+        user.get("avatarMedium"),
+        user.get("avatar_larger"),
+        user.get("avatarLarger"),
         item.get("author_avatar_url"),
         item.get("authorAvatar"),
         item.get("accountAvatar"),
@@ -362,6 +371,12 @@ def normalize_search_item_platform(
                 user.get("redId"),
                 user.get("unique_id"),
                 user.get("uniqueId"),
+                user.get("short_id"),
+                user.get("shortId"),
+                user.get("douyin_id"),
+                user.get("douyinId"),
+                raw.get("author_douyin_id"),
+                raw.get("author_red_id"),
                 raw.get("authorId"),
                 raw.get("accountId"),
             ),
@@ -425,20 +440,47 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
         "avatar": avatar,
         "fans": as_optional_int(
             _first_present(
-                merged, "fans", "fans_count", "fansCount", "follower_count", "accountFans"
+                merged,
+                "fans",
+                "fans_count",
+                "fansCount",
+                "follower_count",
+                "followerCount",
+                "accountFans",
             )
         ),
         "follows": as_optional_int(
             _first_present(
-                merged, "follows", "follow_count", "following_count", "accountFollows"
+                merged,
+                "follows",
+                "follow_count",
+                "following_count",
+                "followingCount",
+                "accountFollows",
             )
         ),
         "liked": as_optional_int(
-            _first_present(merged, "liked", "liked_count", "like_count", "accountLikes")
+            _first_present(
+                merged,
+                "liked",
+                "liked_count",
+                "like_count",
+                "likeCount",
+                "likedCount",
+                "like_collect_count",
+                "likeCollectCount",
+                "accountLikes",
+            )
         ),
         "collected": as_optional_int(
             _first_present(
-                merged, "collected", "collected_count", "collect_count", "accountCollectes"
+                merged,
+                "collected",
+                "collected_count",
+                "collect_count",
+                "collectCount",
+                "received_collect_count",
+                "accountCollectes",
             )
         ),
         "posted": as_optional_int(
@@ -446,7 +488,9 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
                 merged,
                 "posted",
                 "note_count",
+                "noteCount",
                 "post_count",
+                "postCount",
                 "accountTotalWorks",
                 "video_count",
             )
@@ -552,6 +596,7 @@ def normalize_douyin_user(payload: Any, user_id: str = "") -> dict[str, Any]:
             "totalFavorited",
             "like_count",
             "liked_count",
+            "likedCount",
         )
     )
     collected = as_optional_int(
@@ -563,7 +608,12 @@ def normalize_douyin_user(payload: Any, user_id: str = "") -> dict[str, Any]:
         "red_id": first_str(
             merged.get("unique_id"),
             merged.get("uniqueId"),
+            merged.get("douyin_id"),
+            merged.get("douyinId"),
             merged.get("displayId"),
+            merged.get("display_id"),
+            merged.get("short_id"),
+            merged.get("shortId"),
             merged.get("accountId"),
         ),
         "nickname": first_str(
@@ -588,7 +638,12 @@ def normalize_douyin_user(payload: Any, user_id: str = "") -> dict[str, Any]:
         "collected": collected,
         "posted": as_optional_int(
             _first_present(
-                merged, "aweme_count", "awemeCount", "video_count", "accountTotalWorks"
+                merged,
+                "aweme_count",
+                "awemeCount",
+                "video_count",
+                "accountTotalWorks",
+                "videoCount",
             )
         ),
         "interaction": None if liked is None and collected is None else (liked or 0) + (collected or 0),
@@ -738,6 +793,90 @@ def normalize_instagram_user(payload: Any, user_id: str = "") -> dict[str, Any]:
         "profile_url": first_str(merged.get("url")) or profile_url("instagram", username),
         "fetched_at": utc_now(),
         "raw_json": json.dumps(data, ensure_ascii=False),
+    }
+
+
+def normalize_user_search_item_platform(
+    item: Any, platform: str = "xhs"
+) -> dict[str, Any]:
+    raw: Any = item
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            raw = {}
+    if not isinstance(raw, dict):
+        return {}
+    for _ in range(4):
+        updated = False
+        for key in ("user_info", "userInfo", "user", "raw_data", "rawData", "data"):
+            nested = raw.get(key)
+            if isinstance(nested, str):
+                try:
+                    nested = json.loads(nested)
+                except json.JSONDecodeError:
+                    nested = None
+            if isinstance(nested, dict):
+                raw = nested
+                updated = True
+                break
+        if not updated:
+            break
+    user_id = first_str(
+        raw.get("user_id"),
+        raw.get("userId"),
+        raw.get("sec_uid"),
+        raw.get("secUid"),
+        raw.get("sec_user_id"),
+        raw.get("secUserId"),
+        raw.get("userid"),
+        raw.get("uid"),
+        raw.get("id"),
+    )
+    red_id = first_str(
+        raw.get("red_id"),
+        raw.get("redId"),
+        raw.get("douyin_id"),
+        raw.get("douyinId"),
+        raw.get("unique_id"),
+        raw.get("uniqueId"),
+        raw.get("short_id"),
+        raw.get("shortId"),
+        raw.get("display_id"),
+        raw.get("displayId"),
+        raw.get("accountId"),
+    )
+    nickname = first_str(
+        raw.get("nickname"),
+        raw.get("nick_name"),
+        raw.get("nickName"),
+        raw.get("name"),
+        raw.get("display_name"),
+    )
+    fans = as_optional_int(
+        _first_present(
+            raw,
+            "fans",
+            "fans_count",
+            "fansCount",
+            "follower_count",
+            "followerCount",
+        )
+    )
+    profile = first_str(
+        raw.get("profile_url"),
+        raw.get("profileUrl"),
+        raw.get("url"),
+        raw.get("link"),
+    ) or profile_url(platform, user_id)
+    return {
+        "platform": platform,
+        "user_id": user_id,
+        "red_id": red_id,
+        "nickname": nickname,
+        "avatar": _avatar(raw, raw),
+        "fans": fans,
+        "profile_url": profile,
     }
 
 
