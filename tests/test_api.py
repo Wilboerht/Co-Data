@@ -2046,6 +2046,114 @@ class ApiTests(unittest.TestCase):
                 os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
             key_tmp.cleanup()
 
+    def test_email_oauth_and_campaign_api_consistency(self) -> None:
+        import tempfile as _tempfile
+        from unittest.mock import patch as _patch
+
+        key_tmp = _tempfile.TemporaryDirectory()
+        old_key = os.environ.get("CODATA_EMAIL_KEY_FILE")
+        os.environ["CODATA_EMAIL_KEY_FILE"] = str(Path(key_tmp.name) / "email.key")
+        oauth = {
+            "scope": "personal",
+            "from_email": "ops@example.com",
+            "host": "smtp.office365.com",
+            "port": 587,
+            "security": "starttls",
+            "username": "ops@example.com",
+            "password": "client-secret",
+            "auth_method": "microsoft_oauth",
+            "oauth_tenant_id": "00000000-0000-0000-0000-000000000001",
+            "oauth_client_id": "00000000-0000-0000-0000-000000000002",
+        }
+        try:
+            invalid = self.client.post(
+                "/api/email/accounts",
+                json={**oauth, "host": "smtp.example.com"},
+            )
+            self.assertEqual(invalid.status_code, 400)
+            created = self.client.post("/api/email/accounts", json=oauth)
+            self.assertEqual(created.status_code, 200, created.text)
+            account = created.json()
+            self.assertEqual(account["auth_method"], "microsoft_oauth")
+            self.assertNotIn("password", account)
+            with _patch(
+                "codata.api_server.get_smtp_credential",
+                return_value="oauth-access-token",
+            ) as credential, _patch(
+                "codata.api_server.test_smtp",
+                return_value={"ok": True, "sent_test": False},
+            ) as smtp:
+                tested = self.client.post(
+                    f"/api/email/accounts/{account['id']}/test", json={}
+                )
+            self.assertEqual(tested.status_code, 200, tested.text)
+            credential.assert_called_once()
+            smtp.assert_called_once()
+            self.assertEqual(smtp.call_args.args[1], "oauth-access-token")
+
+            self.client.patch(
+                f"/api/rounds/{self.round_id}/creators/xhs/u1",
+                json={"status": "adopted"},
+            )
+            self.client.post(
+                "/api/creators/xhs/u1/emails",
+                json={"email": "creator@example.com", "is_primary": True},
+            )
+            campaign = self.client.post(
+                "/api/email/campaigns",
+                json={
+                    "name": "一致性检查",
+                    "account_id": account["id"],
+                    "subject": "你好 {{nickname}}",
+                    "body": "来自 {{sender_name}}",
+                    "daily_limit": 0,
+                    "recipients": [
+                        {
+                            "platform": "xhs",
+                            "user_id": "u1",
+                            "email": "creator@example.com",
+                        }
+                    ],
+                },
+            )
+            self.assertEqual(campaign.status_code, 200, campaign.text)
+            self.assertEqual(campaign.json()["daily_limit"], 0)
+            campaign_id = campaign.json()["id"]
+            cancelled = self.client.post(
+                f"/api/email/campaigns/{campaign_id}/cancel"
+            )
+            self.assertEqual(cancelled.status_code, 200, cancelled.text)
+            item = self.client.get(
+                "/api/email/outbox?platform=xhs&search=u1"
+            ).json()["items"][0]
+            self.assertEqual(item["status"], "skipped")
+            self.assertEqual(item["campaign_status"], "cancelled")
+            self.assertTrue(item["can_manage"])
+
+            with Database(self.settings.output_dir) as db:
+                db.create_user(
+                    "other-sender",
+                    hash_password("test-password-123"),
+                    role="member",
+                    can_send_email=True,
+                )
+            self.client.cookies.clear()
+            login = self.client.post(
+                "/api/auth/login",
+                json={"username": "other-sender", "password": "test-password-123"},
+            )
+            self.client.headers.update({"X-CSRF-Token": login.json()["csrf_token"]})
+            other_item = self.client.get(
+                "/api/email/outbox?platform=xhs&search=u1"
+            ).json()["items"][0]
+            self.assertFalse(other_item["can_manage"])
+        finally:
+            if old_key is None:
+                os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
+            else:
+                os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
+            key_tmp.cleanup()
+
     def test_cooperation_status_requires_adopted_creator(self) -> None:
         rejected = self.client.patch(
             "/api/creators/xhs/u1/cooperation",

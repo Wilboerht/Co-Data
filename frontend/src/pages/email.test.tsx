@@ -1,0 +1,178 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { vi } from "vitest";
+import { EmailPage } from "./email";
+import { api } from "@/shared/api";
+import type { EmailAccount, EmailOutboxItem, EmailTemplateRecord } from "@/shared/types";
+
+const account = {
+  id: 1,
+  scope: "personal",
+  owner_user_id: 1,
+  label: "微软邮箱",
+  from_name: "运营",
+  from_email: "ops@example.com",
+  reply_to: "reply@example.com",
+  host: "smtp.office365.com",
+  port: 587,
+  security: "starttls",
+  username: "ops@example.com",
+  auth_method: "microsoft_oauth",
+  oauth_tenant_id: "00000000-0000-0000-0000-000000000001",
+  oauth_client_id: "00000000-0000-0000-0000-000000000002",
+  daily_limit: 0,
+  min_interval_seconds: 60,
+  template_subject: "",
+  template_body: "",
+  sender_title: "",
+  sender_wechat: "",
+  timezone: "Asia/Shanghai",
+  window_start: "09:00",
+  window_end: "18:00",
+  weekdays: [1, 2, 3, 4, 5],
+  jitter_seconds: 30,
+  auto_mark_contacted: true,
+  paused_campaigns: 0,
+  recoverable_campaigns: 0,
+  enabled: true,
+  has_password: true,
+  last_test_at: null,
+  last_test_error: "",
+  auth_failed_at: null,
+  auth_error: "",
+  can_manage: true,
+  created_at: "2026-01-01",
+  updated_at: "2026-01-01",
+} satisfies EmailAccount;
+
+const template = {
+  id: 1,
+  name: "默认模板",
+  subject: "合作邀请",
+  body: "你好 {{nickname}}",
+  scope: "shared",
+  owner_user_id: null,
+  is_default: true,
+  can_manage: true,
+  updated_at: "2026-01-01",
+} satisfies EmailTemplateRecord;
+
+let outboxItems: EmailOutboxItem[] = [];
+
+vi.mock("@/shared/api", () => ({
+  api: {
+    getEmailAccounts: vi.fn(),
+    getSettings: vi.fn(),
+    listEmailTemplates: vi.fn(),
+    getEmailWorkerStatus: vi.fn(),
+    getCreatorOwners: vi.fn(),
+    getRounds: vi.fn(),
+    getEmailOutbox: vi.fn(),
+    getEmailSuppressions: vi.fn(),
+    updateEmailAccount: vi.fn(),
+  },
+}));
+
+vi.mock("@/shared/auth-context", () => ({
+  useAuth: () => ({
+    user: { id: 2, role: "member", can_collect: true, can_send_email: true },
+  }),
+}));
+
+function outboxItem(id: number, canManage: boolean): EmailOutboxItem {
+  return {
+    platform: "xhs",
+    user_id: `u${id}`,
+    nickname: `达人 ${id}`,
+    avatar: "",
+    fans: 100,
+    profile_url: "",
+    follow_up_user_id: null,
+    owner_username: "",
+    cooperation_status: "not_contacted",
+    email: `creator${id}@example.com`,
+    email_normalized: `creator${id}@example.com`,
+    email_count: 1,
+    recipient_id: id,
+    campaign_id: id,
+    recipient_status: "pending",
+    status: "pending",
+    error_code: "",
+    error_message: "",
+    attempts: 0,
+    manual_retries: 0,
+    next_attempt_at: null,
+    campaign_status: "scheduled",
+    campaign_created_by: canManage ? 2 : 1,
+    can_manage: canManage,
+    paused_reason: "",
+    campaign_name: "外联",
+    campaign_updated_at: "2026-01-01",
+    last_sent_at: "",
+    cooldown_until: "",
+    cooldown_reason: "",
+  };
+}
+
+function renderPage() {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <EmailPage />
+    </QueryClientProvider>,
+  );
+}
+
+describe("EmailPage", () => {
+  beforeEach(() => {
+    outboxItems = [];
+    vi.mocked(api.getEmailAccounts).mockResolvedValue({ items: [account] });
+    vi.mocked(api.getSettings).mockResolvedValue({ platforms: [] } as never);
+    vi.mocked(api.listEmailTemplates).mockResolvedValue({ items: [template], default_id: 1 });
+    vi.mocked(api.getEmailWorkerStatus).mockResolvedValue({ stale: false } as never);
+    vi.mocked(api.getCreatorOwners).mockResolvedValue([]);
+    vi.mocked(api.getRounds).mockResolvedValue([]);
+    vi.mocked(api.getEmailSuppressions).mockResolvedValue({ items: [] });
+    vi.mocked(api.getEmailOutbox).mockImplementation(async () => ({
+      items: outboxItems,
+      total: outboxItems.length,
+      page: 1,
+      page_size: 50,
+      counts: { pending: outboxItems.length },
+    }));
+    vi.mocked(api.updateEmailAccount).mockResolvedValue(account);
+  });
+
+  it("edits Reply-To and shows Microsoft OAuth settings", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "发件账号" }));
+    await user.click(await screen.findByRole("button", { name: "编辑发件设置" }));
+
+    const replyTo = await screen.findByLabelText("回复邮箱（可选）");
+    expect(replyTo).toHaveValue("reply@example.com");
+    expect(await screen.findByLabelText("微软租户 ID")).toHaveValue(account.oauth_tenant_id);
+    expect(await screen.findByLabelText("应用客户端 ID")).toHaveValue(account.oauth_client_id);
+
+    await user.clear(replyTo);
+    await user.type(replyTo, "new-reply@example.com");
+    await user.click(screen.getByRole("button", { name: "保存" }));
+    expect(api.updateEmailAccount).toHaveBeenCalledWith(
+      1,
+      expect.objectContaining({ reply_to: "new-reply@example.com" }),
+    );
+  });
+
+  it("only shows campaign actions for records the member can manage", async () => {
+    outboxItems = [outboxItem(1, true), outboxItem(2, false)];
+    renderPage();
+    expect(await screen.findByText("达人 1")).toBeInTheDocument();
+    expect(screen.getAllByRole("button", { name: "取消" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "暂停" })).toHaveLength(1);
+    expect(screen.getByRole("checkbox", { name: "选择 达人 1" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "选择 达人 2" })).toBeDisabled();
+  });
+});

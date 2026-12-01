@@ -42,6 +42,8 @@ class FakeSender:
         self.calls.append(
             {
                 "to": to,
+                "account": account,
+                "password": password,
                 "subject": subject,
                 "body": body,
                 "html_body": html_body,
@@ -720,6 +722,37 @@ class EmailWorkerTests(unittest.TestCase):
             now=datetime(2026, 1, 1, 16, 30, tzinfo=timezone.utc),
         )
         self.assertEqual(stats["sent"], 1)
+
+    def test_oauth_credential_is_used_by_worker(self) -> None:
+        self._campaign(users=[("u1", "one@example.com")])
+        self.db.update_email_account(
+            self.account_id,
+            auth_method="microsoft_oauth",
+            oauth_tenant_id="00000000-0000-0000-0000-000000000001",
+            oauth_client_id="00000000-0000-0000-0000-000000000002",
+        )
+        sender = FakeSender()
+        with patch(
+            "codata.email_worker.get_smtp_credential",
+            return_value="oauth-access-token",
+        ) as credential:
+            stats = run_once(self.db, sender=sender, now=FIXED_NOW)
+        self.assertEqual(stats["sent"], 1)
+        credential.assert_called_once()
+        self.assertEqual(sender.calls[0]["password"], "oauth-access-token")
+        self.assertEqual(sender.calls[0]["account"]["auth_method"], "microsoft_oauth")
+
+    def test_cancel_campaign_marks_pending_recipient_skipped(self) -> None:
+        campaign_id = self._campaign(users=[("u1", "one@example.com")])
+        self.db.cancel_email_campaign(campaign_id)
+        recipient = self.db._conn.execute(
+            "SELECT status, error_code FROM email_recipients WHERE campaign_id = ?",
+            (campaign_id,),
+        ).fetchone()
+        self.assertEqual(tuple(recipient), ("skipped", "cancelled"))
+        item = self.db.email_outbox(platform="xhs", search="u1")["items"][0]
+        self.assertEqual(item["status"], "skipped")
+        self.assertEqual(item["campaign_status"], "cancelled")
 
 
 if __name__ == "__main__":

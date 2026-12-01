@@ -443,6 +443,9 @@ export interface EmailAccount {
   port: number;
   security: "ssl" | "starttls" | "none" | string;
   username: string;
+  auth_method: "password" | "microsoft_oauth";
+  oauth_tenant_id: string;
+  oauth_client_id: string;
   daily_limit: number;
   min_interval_seconds: number;
   template_subject: string;
@@ -479,6 +482,9 @@ export interface EmailAccountInput {
   security?: string;
   username: string;
   password?: string;
+  auth_method?: "password" | "microsoft_oauth";
+  oauth_tenant_id?: string;
+  oauth_client_id?: string;
   daily_limit?: number;
   min_interval_seconds?: number;
   template_subject?: string;
@@ -629,6 +635,8 @@ export interface EmailOutboxItem {
   manual_retries: number;
   next_attempt_at: string | null;
   campaign_status: string | null;
+  campaign_created_by: number | null;
+  can_manage: boolean;
   paused_reason: string;
   campaign_name: string | null;
   campaign_updated_at: string | null;

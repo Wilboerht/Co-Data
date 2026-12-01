@@ -1,13 +1,19 @@
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import os
+import re
 import smtplib
 import socket
 import ssl
+import threading
+import time
 from email.message import EmailMessage
 from email.utils import formataddr, make_msgid
 from typing import Any
+
+import httpx
 
 from .db import normalize_email_address
 
@@ -136,12 +142,119 @@ def _open_server(account: dict[str, Any], timeout: int = 15) -> smtplib.SMTP:
     return server
 
 
-def _login(server: smtplib.SMTP, account: dict[str, Any], password: str) -> None:
+MICROSOFT_SMTP_HOST = "smtp.office365.com"
+MICROSOFT_SMTP_SCOPE = "https://outlook.office365.com/.default"
+GUID_PATTERN = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+_TOKEN_CACHE: dict[tuple[str, str, str], tuple[str, float]] = {}
+_TOKEN_LOCK = threading.Lock()
+
+
+def validate_microsoft_oauth_account(account: dict[str, Any]) -> None:
+    method = str(account.get("auth_method") or "password").strip().lower()
+    if method == "password":
+        return
+    if method != "microsoft_oauth":
+        raise EmailSendError("SMTP 认证方式无效", kind="config")
+    if str(account.get("host") or "").strip().lower() != MICROSOFT_SMTP_HOST:
+        raise EmailSendError(
+            "Microsoft OAuth 只允许连接 smtp.office365.com", kind="config"
+        )
+    if str(account.get("security") or "").strip().lower() != "starttls":
+        raise EmailSendError("Microsoft 365 必须使用 STARTTLS", kind="config")
+    if int(account.get("port") or 0) != 587:
+        raise EmailSendError("Microsoft 365 OAuth 必须使用 587 端口", kind="config")
+    for field, label in (
+        ("oauth_tenant_id", "租户 ID"),
+        ("oauth_client_id", "客户端 ID"),
+    ):
+        if not GUID_PATTERN.fullmatch(str(account.get(field) or "").strip()):
+            raise EmailSendError(f"Microsoft {label}必须是有效 GUID", kind="config")
     try:
-        server.login(str(account.get("username") or ""), password)
+        normalize_email_address(account.get("username"))
+    except ValueError as exc:
+        raise EmailSendError("Microsoft OAuth 用户名必须是发件邮箱", kind="config") from exc
+
+
+def get_smtp_credential(account: dict[str, Any], client_secret: str) -> str:
+    if str(account.get("auth_method") or "password") == "password":
+        return client_secret
+    validate_microsoft_oauth_account(account)
+    tenant_id = str(account["oauth_tenant_id"]).strip()
+    client_id = str(account["oauth_client_id"]).strip()
+    secret_hash = hashlib.sha256(client_secret.encode("utf-8")).hexdigest()
+    key = (tenant_id.lower(), client_id.lower(), secret_hash)
+    now = time.monotonic()
+    with _TOKEN_LOCK:
+        cached = _TOKEN_CACHE.get(key)
+        if cached and cached[1] > now:
+            return cached[0]
+    url = f"https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
+    try:
+        with httpx.Client(
+            timeout=15,
+            trust_env=False,
+            follow_redirects=False,
+        ) as client:
+            response = client.post(
+                url,
+                data={
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "scope": MICROSOFT_SMTP_SCOPE,
+                    "grant_type": "client_credentials",
+                },
+                headers={"Accept": "application/json"},
+            )
+    except httpx.HTTPError as exc:
+        raise EmailSendError(f"获取 Microsoft 访问令牌失败: {exc}") from exc
+    if response.status_code != 200:
+        kind = "auth" if response.status_code in {400, 401, 403} else "transient"
+        detail = ""
+        try:
+            payload = response.json()
+            detail = str(payload.get("error_description") or payload.get("error") or "")
+        except ValueError:
+            pass
+        message = f"获取 Microsoft 访问令牌失败: HTTP {response.status_code}"
+        if detail:
+            message = f"{message}（{_clean_header(detail, 300)}）"
+        raise EmailSendError(message, kind=kind)
+    try:
+        payload = response.json()
+        token = str(payload.get("access_token") or "").strip()
+        expires_in = int(payload.get("expires_in") or 3600)
+    except (ValueError, TypeError) as exc:
+        raise EmailSendError("Microsoft 令牌响应格式无效", kind="config") from exc
+    if not token:
+        raise EmailSendError("Microsoft 令牌响应缺少 access_token", kind="config")
+    with _TOKEN_LOCK:
+        _TOKEN_CACHE[key] = (
+            token,
+            time.monotonic() + max(60, min(expires_in - 300, 3600)),
+        )
+    return token
+
+
+def _login(server: smtplib.SMTP, account: dict[str, Any], password: str) -> None:
+    validate_microsoft_oauth_account(account)
+    try:
+        if str(account.get("auth_method") or "password") == "microsoft_oauth":
+            username = normalize_email_address(account.get("username"))
+            server.auth(
+                "XOAUTH2",
+                lambda _challenge=None: (
+                    f"user={username}\x01auth=Bearer {password}\x01\x01"
+                ),
+                initial_response_ok=True,
+            )
+        else:
+            server.login(str(account.get("username") or ""), password)
     except smtplib.SMTPAuthenticationError as exc:
         raise EmailSendError(
-            "SMTP 认证失败，请检查用户名和授权码/应用密码；"
+            "SMTP 认证失败，请检查用户名、授权码/应用密码或 OAuth 配置；"
             "部分企业邮箱需要开启 SMTP 或使用客户端专用密码",
             kind="auth",
         ) from exc

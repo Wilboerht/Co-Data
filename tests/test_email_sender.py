@@ -7,14 +7,19 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import httpx
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from codata.email_sender import (
     EmailSendError,
+    _TOKEN_CACHE,
     _open_server,
     _validate_host,
+    get_smtp_credential,
     send_plain_email,
     test_smtp,
+    validate_microsoft_oauth_account,
 )
 
 ACCOUNT = {
@@ -44,6 +49,10 @@ class FakeSMTP:
 
     def login(self, username: str, password: str) -> None:
         self.logged_in = True
+
+    def auth(self, mechanism, authobject, *, initial_response_ok=True) -> None:
+        self.oauth_mechanism = mechanism
+        self.oauth_response = authobject()
 
     def send_message(self, message) -> None:
         self.messages.append(message)
@@ -187,6 +196,64 @@ class EmailSenderTests(unittest.TestCase):
                         )
         self.assertEqual(raised.exception.kind, "unknown")
         self.assertTrue(fake.quit_called)
+
+    def oauth_account(self) -> dict:
+        return {
+            **ACCOUNT,
+            "host": "smtp.office365.com",
+            "port": 587,
+            "security": "starttls",
+            "auth_method": "microsoft_oauth",
+            "oauth_tenant_id": "00000000-0000-0000-0000-000000000001",
+            "oauth_client_id": "00000000-0000-0000-0000-000000000002",
+        }
+
+    def test_microsoft_oauth_rejects_untrusted_host(self) -> None:
+        with self.assertRaises(EmailSendError) as raised:
+            validate_microsoft_oauth_account(
+                {**self.oauth_account(), "host": "smtp.example.com"}
+            )
+        self.assertEqual(raised.exception.kind, "config")
+
+    def test_microsoft_token_is_scoped_and_cached(self) -> None:
+        _TOKEN_CACHE.clear()
+        self.addCleanup(_TOKEN_CACHE.clear)
+        requests = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return httpx.Response(
+                200,
+                json={"access_token": "oauth-access-token", "expires_in": 3600},
+            )
+
+        real_client = httpx.Client
+
+        def client_factory(*args, **kwargs):
+            return real_client(
+                *args,
+                transport=httpx.MockTransport(handler),
+                **kwargs,
+            )
+
+        with patch("codata.email_sender.httpx.Client", new=client_factory):
+            first = get_smtp_credential(self.oauth_account(), "client-secret")
+            second = get_smtp_credential(self.oauth_account(), "client-secret")
+        self.assertEqual(first, "oauth-access-token")
+        self.assertEqual(second, first)
+        self.assertEqual(len(requests), 1)
+        self.assertIn("client_credentials", requests[0].content.decode())
+        self.assertIn("https%3A%2F%2Foutlook.office365.com%2F.default", requests[0].content.decode())
+
+    def test_microsoft_oauth_uses_xoauth2(self) -> None:
+        fake = FakeSMTP()
+        with patch("codata.email_sender._validate_host", return_value="smtp.office365.com"):
+            with patch("codata.email_sender.smtplib.SMTP", return_value=fake):
+                result = test_smtp(self.oauth_account(), "oauth-access-token")
+        self.assertTrue(result["ok"])
+        self.assertEqual(fake.oauth_mechanism, "XOAUTH2")
+        self.assertIn("user=ops@example.com", fake.oauth_response)
+        self.assertIn("auth=Bearer oauth-access-token", fake.oauth_response)
 
 
 if __name__ == "__main__":

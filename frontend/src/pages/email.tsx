@@ -59,18 +59,19 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 
 const SMTP_PRESETS = [
-  { value: "qq", label: "QQ 邮箱", host: "smtp.qq.com", port: 465, security: "ssl" },
-  { value: "163", label: "163 邮箱", host: "smtp.163.com", port: 465, security: "ssl" },
-  { value: "gmail", label: "Gmail", host: "smtp.gmail.com", port: 465, security: "ssl" },
+  { value: "qq", label: "QQ 邮箱", host: "smtp.qq.com", port: 465, security: "ssl", auth_method: "password" },
+  { value: "163", label: "163 邮箱", host: "smtp.163.com", port: 465, security: "ssl", auth_method: "password" },
+  { value: "gmail", label: "Gmail", host: "smtp.gmail.com", port: 465, security: "ssl", auth_method: "password" },
   {
     value: "outlook",
     label: "Outlook / Microsoft 365",
     host: "smtp.office365.com",
     port: 587,
     security: "starttls",
+    auth_method: "microsoft_oauth",
   },
-  { value: "custom", label: "自定义", host: "", port: 587, security: "starttls" },
-];
+  { value: "custom", label: "自定义", host: "", port: 587, security: "starttls", auth_method: "password" },
+] as const;
 
 const BASE_PLATFORMS = [
   { value: "xhs", label: "小红书" },
@@ -141,6 +142,9 @@ const EMPTY_ACCOUNT: EmailAccountInput = {
   security: "starttls",
   username: "",
   password: "",
+  auth_method: "password",
+  oauth_tenant_id: "",
+  oauth_client_id: "",
   daily_limit: 0,
   min_interval_seconds: 60,
   sender_title: "",
@@ -488,10 +492,12 @@ export function EmailPage() {
   );
   const selectedReadyCount = selectedItems.filter((item) => item.status === "ready").length;
   const selectedPendingCount = selectedItems.filter(
-    (item) => item.status === "pending" && item.recipient_id,
+    (item) => item.status === "pending" && item.recipient_id && item.can_manage,
   ).length;
   const selectableItems = items.filter(
-    (item) => item.status === "ready" || item.status === "pending",
+    (item) =>
+      item.status === "ready" ||
+      (item.status === "pending" && item.can_manage),
   );
   const allVisibleSelected =
     selectableItems.length > 0 &&
@@ -522,6 +528,9 @@ export function EmailPage() {
       security: account.security,
       username: account.username,
       password: "",
+      auth_method: account.auth_method,
+      oauth_tenant_id: account.oauth_tenant_id,
+      oauth_client_id: account.oauth_client_id,
       daily_limit: account.daily_limit,
       min_interval_seconds: account.min_interval_seconds,
       sender_title: account.sender_title,
@@ -733,7 +742,10 @@ export function EmailPage() {
 
   const cancelSelected = () => {
     const ids = selectedItems
-      .filter((item) => item.status === "pending" && item.recipient_id)
+      .filter(
+        (item) =>
+          item.status === "pending" && item.recipient_id && item.can_manage,
+      )
       .map((item) => item.recipient_id as number);
     if (!ids.length) return;
     if (!window.confirm(`确定取消选中的 ${ids.length} 封待发邮件？`)) return;
@@ -1305,7 +1317,8 @@ export function EmailPage() {
                     {items.map((item) => {
                       const key = `${item.platform}|${item.user_id}`;
                       const selectable =
-                        item.status === "ready" || item.status === "pending";
+                        item.status === "ready" ||
+                        (item.status === "pending" && item.can_manage);
                       return (
                         <TableRow key={key}>
                           <TableCell>
@@ -1378,7 +1391,7 @@ export function EmailPage() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end gap-1">
-                              {item.status === "pending" && item.campaign_id &&
+                              {item.can_manage && item.status === "pending" && item.campaign_id &&
                               (item.campaign_status === "scheduled" ||
                                 item.campaign_status === "sending" ||
                                 item.campaign_status === "paused") ? (
@@ -1405,7 +1418,7 @@ export function EmailPage() {
                                 >
                                   <Send /> 发送
                                 </Button>
-                              ) : item.status === "pending" && item.recipient_id ? (
+                              ) : item.can_manage && item.status === "pending" && item.recipient_id ? (
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -1416,7 +1429,7 @@ export function EmailPage() {
                                 >
                                   取消
                                 </Button>
-                              ) : item.status === "failed" && item.recipient_id ? (
+                              ) : item.can_manage && item.status === "failed" && item.recipient_id ? (
                                 <Button
                                   size="sm"
                                   variant="outline"
@@ -1520,6 +1533,7 @@ export function EmailPage() {
                             host: preset.host,
                             port: preset.port,
                             security: preset.security,
+                            auth_method: preset.auth_method,
                           });
                         }
                       }}
@@ -1583,7 +1597,7 @@ export function EmailPage() {
                       模板里用 {"{{sender_wechat}}"}；留空则不展示。
                     </p>
                   </div>
-                  <div className="space-y-2 sm:col-span-2">
+                  <div className="space-y-2">
                     <Label htmlFor="account-from-email">发件邮箱</Label>
                     <Input
                       id="account-from-email"
@@ -1592,6 +1606,19 @@ export function EmailPage() {
                       onChange={(event) => updateAccountForm({ from_email: event.target.value })}
                       placeholder="ops@example.com"
                     />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="account-reply-to">回复邮箱（可选）</Label>
+                    <Input
+                      id="account-reply-to"
+                      type="email"
+                      value={accountForm.reply_to ?? ""}
+                      onChange={(event) => updateAccountForm({ reply_to: event.target.value })}
+                      placeholder="reply@example.com"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      收件人回复时发送到该地址；留空则回复发件邮箱。
+                    </p>
                   </div>
                 </div>
                 {editingAccount ? (
@@ -1650,6 +1677,30 @@ export function EmailPage() {
                     </Select>
                   </div>
                   <div className="space-y-2">
+                    <Label htmlFor="account-auth-method">认证方式</Label>
+                    <Select
+                      value={accountForm.auth_method ?? "password"}
+                      onValueChange={(value: "password" | "microsoft_oauth") =>
+                        updateAccountForm(
+                          value === "microsoft_oauth"
+                            ? {
+                                auth_method: value,
+                                host: "smtp.office365.com",
+                                port: 587,
+                                security: "starttls",
+                              }
+                            : { auth_method: value },
+                        )
+                      }
+                    >
+                      <SelectTrigger id="account-auth-method" className="w-full"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="password">密码 / 授权码</SelectItem>
+                        <SelectItem value="microsoft_oauth">Microsoft 365 OAuth 2.0</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
                     <Label htmlFor="account-username">SMTP 用户名</Label>
                     <Input
                       id="account-username"
@@ -1657,9 +1708,40 @@ export function EmailPage() {
                       onChange={(event) => updateAccountForm({ username: event.target.value })}
                     />
                   </div>
+                  {accountForm.auth_method === "microsoft_oauth" ? (
+                    <>
+                      <div className="space-y-2">
+                        <Label htmlFor="account-oauth-tenant">微软租户 ID</Label>
+                        <Input
+                          id="account-oauth-tenant"
+                          value={accountForm.oauth_tenant_id ?? ""}
+                          onChange={(event) => updateAccountForm({ oauth_tenant_id: event.target.value })}
+                          placeholder="00000000-0000-0000-0000-000000000000"
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="account-oauth-client">应用客户端 ID</Label>
+                        <Input
+                          id="account-oauth-client"
+                          value={accountForm.oauth_client_id ?? ""}
+                          onChange={(event) => updateAccountForm({ oauth_client_id: event.target.value })}
+                          placeholder="00000000-0000-0000-0000-000000000000"
+                        />
+                      </div>
+                      <p className="text-xs text-muted-foreground sm:col-span-2">
+                        应用需配置 SMTP.SendAsApp 权限并授权目标邮箱；系统使用客户端凭据获取令牌，通过 XOAUTH2 发送。
+                      </p>
+                    </>
+                  ) : null}
                   <div className="space-y-2 sm:col-span-2">
                     <Label htmlFor="account-password">
-                      {editingAccount ? "新密码或授权码（留空不修改）" : "密码 / 授权码"}
+                      {accountForm.auth_method === "microsoft_oauth"
+                        ? editingAccount
+                          ? "新客户端密钥（留空不修改）"
+                          : "应用客户端密钥"
+                        : editingAccount
+                          ? "新密码或授权码（留空不修改）"
+                          : "密码 / 授权码"}
                     </Label>
                     <div className="relative">
                       <Input
@@ -1905,7 +1987,7 @@ export function EmailPage() {
 
           <div className="flex flex-col-reverse gap-2 border-t bg-muted/40 px-5 py-3 sm:flex-row sm:items-center sm:justify-end">
             <p className="mr-auto hidden text-xs text-muted-foreground sm:block">
-              密码只保存加密结果，保存后无法查看原文。
+              密码或客户端密钥只保存加密结果，保存后无法查看原文。
             </p>
             <Button variant="outline" onClick={() => setAccountDialogOpen(false)}>
               取消
@@ -1918,6 +2000,8 @@ export function EmailPage() {
                 !accountForm.host ||
                 !accountForm.username ||
                 (!editingAccount && !accountForm.password) ||
+                (accountForm.auth_method === "microsoft_oauth" &&
+                  (!accountForm.oauth_tenant_id || !accountForm.oauth_client_id)) ||
                 !(accountForm.weekdays ?? []).length
               }
             >

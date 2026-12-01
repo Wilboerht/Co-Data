@@ -87,7 +87,12 @@ from .email_crypto import (
     encrypt_secret,
     key_fingerprint,
 )
-from .email_sender import EmailSendError, test_smtp
+from .email_sender import (
+    EmailSendError,
+    get_smtp_credential,
+    test_smtp,
+    validate_microsoft_oauth_account,
+)
 from .email_signature import compose_email_bodies, signature_logo_url
 from .email_worker import start_email_worker
 from .email_templates import (
@@ -1773,6 +1778,9 @@ class EmailAccountCreateRequest(BaseModel):
     security: str = Field(default="starttls", max_length=20)
     username: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=1, max_length=500)
+    auth_method: str = Field(default="password", max_length=30)
+    oauth_tenant_id: str = Field(default="", max_length=100)
+    oauth_client_id: str = Field(default="", max_length=100)
     daily_limit: int = Field(default=0, ge=0, le=500)
     min_interval_seconds: int = Field(default=60, ge=1, le=3600)
     template_subject: str = Field(default="", max_length=200)
@@ -1797,6 +1805,9 @@ class EmailAccountUpdateRequest(BaseModel):
     security: str | None = Field(None, max_length=20)
     username: str | None = Field(None, max_length=200)
     password: str | None = Field(None, max_length=500)
+    auth_method: str | None = Field(None, max_length=30)
+    oauth_tenant_id: str | None = Field(None, max_length=100)
+    oauth_client_id: str | None = Field(None, max_length=100)
     daily_limit: int | None = Field(None, ge=0, le=500)
     min_interval_seconds: int | None = Field(None, ge=1, le=3600)
     template_subject: str | None = Field(None, max_length=200)
@@ -1876,6 +1887,9 @@ def _email_account_payload(row: dict[str, Any], actor: dict[str, Any]) -> dict[s
         "port": row.get("port"),
         "security": row.get("security") or "starttls",
         "username": row.get("username") or "",
+        "auth_method": row.get("auth_method") or "password",
+        "oauth_tenant_id": row.get("oauth_tenant_id") or "",
+        "oauth_client_id": row.get("oauth_client_id") or "",
         "daily_limit": row.get("daily_limit"),
         "min_interval_seconds": int(row.get("min_interval_seconds") or 60),
         "template_subject": row.get("template_subject") or "",
@@ -2098,6 +2112,10 @@ def create_email_account(
     if scope == "shared" and actor.get("role") != "admin":
         raise HTTPException(403, "只有管理员可以创建共享发件账号")
     try:
+        validate_microsoft_oauth_account(payload.model_dump())
+    except EmailSendError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    try:
         token = encrypt_secret(payload.password)
     except EmailKeyError as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -2117,6 +2135,9 @@ def create_email_account(
             password_encrypted=token,
             key_fingerprint=key_fingerprint() or "",
             daily_limit=payload.daily_limit,
+            auth_method=payload.auth_method,
+            oauth_tenant_id=payload.oauth_tenant_id,
+            oauth_client_id=payload.oauth_client_id,
             min_interval_seconds=payload.min_interval_seconds,
             sender_title=payload.sender_title,
             sender_wechat=payload.sender_wechat,
@@ -2165,6 +2186,9 @@ def update_email_account(
         "port",
         "security",
         "username",
+        "auth_method",
+        "oauth_tenant_id",
+        "oauth_client_id",
         "daily_limit",
         "min_interval_seconds",
         "sender_title",
@@ -2188,6 +2212,10 @@ def update_email_account(
         )
     ):
         fields.update(_account_policy(row, payload))
+    try:
+        validate_microsoft_oauth_account({**row, **fields})
+    except EmailSendError as exc:
+        raise HTTPException(400, str(exc)) from exc
     if payload.password:
         try:
             fields["password_encrypted"] = encrypt_secret(payload.password)
@@ -2260,7 +2288,8 @@ def test_email_account(
     ):
         raise HTTPException(403, "测试邮件只能发送到当前发件邮箱")
     try:
-        result = test_smtp(row, password, send_test_to=target)
+        credential = get_smtp_credential(row, password)
+        result = test_smtp(row, credential, send_test_to=target)
     except EmailSendError as exc:
         db.mark_email_account_test(account_id, str(exc))
         if getattr(exc, "kind", "") == "auth":
@@ -2477,7 +2506,7 @@ def _validate_email_schedule(
         "weekdays": json.dumps(unique_days),
         "interval_seconds": max(1, min(3600, int(interval_seconds))),
         "jitter_seconds": max(0, min(600, int(jitter_seconds))),
-        "daily_limit": max(1, min(500, int(daily_limit))),
+        "daily_limit": max(0, min(500, int(daily_limit))),
     }
 
 
@@ -2592,7 +2621,7 @@ def email_outbox(
         raise HTTPException(404, "轮次不存在")
     if owner not in {"", "all", "unassigned"} and not owner.isdigit():
         raise HTTPException(400, "负责人筛选无效")
-    return db.email_outbox(
+    result = db.email_outbox(
         search=search,
         platform=platform,
         round_id=round_id,
@@ -2603,6 +2632,12 @@ def email_outbox(
         cooldown_days=settings.email_cooldown_days,
         creator_cooldown_days=settings.email_creator_cooldown_days,
     )
+    for item in result["items"]:
+        item["can_manage"] = bool(
+            actor.get("role") == "admin"
+            or int(item.get("campaign_created_by") or 0) == int(actor["id"])
+        )
+    return result
 
 
 @app.post("/api/email/outbox/send")
@@ -2799,7 +2834,7 @@ def create_email_campaign(
         daily_limit=payload.daily_limit,
         scheduled_start=payload.scheduled_start,
     )
-    allowed_variables = set(creator_context({}))
+    allowed_variables = {name for name, _label in TEMPLATE_VARIABLES}
     unknown_variables = sorted(
         set(
             re.findall(

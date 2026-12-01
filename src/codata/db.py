@@ -69,7 +69,7 @@ class JobBusyError(RuntimeError):
     """A round already has a pending or running job."""
 
 
-SCHEMA_VERSION = 28
+SCHEMA_VERSION = 29
 
 LEAD_IDENTITY_STATUSES = {"unverified", "verified", "mismatch", "not_found"}
 
@@ -476,6 +476,9 @@ CREATE TABLE IF NOT EXISTS email_accounts (
     username TEXT NOT NULL,
     password_encrypted TEXT NOT NULL,
     key_fingerprint TEXT NOT NULL DEFAULT '',
+    auth_method TEXT NOT NULL DEFAULT 'password',
+    oauth_tenant_id TEXT NOT NULL DEFAULT '',
+    oauth_client_id TEXT NOT NULL DEFAULT '',
     daily_limit INTEGER NOT NULL DEFAULT 0,
     min_interval_seconds INTEGER NOT NULL DEFAULT 60,
     template_subject TEXT NOT NULL DEFAULT '',
@@ -1000,6 +1003,7 @@ class Database:
         self._migrate_email_v26(current)
         self._migrate_email_v27(current)
         self._migrate_email_v28(current)
+        self._migrate_email_v29(current)
         self._ensure_creator_round_added_at()
         self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._conn.commit()
@@ -1551,6 +1555,26 @@ class Database:
                     "ALTER TABLE email_signature ADD COLUMN "
                     "contact_wechat TEXT NOT NULL DEFAULT ''"
                 )
+
+    def _migrate_email_v29(self, current: int) -> None:
+        if current >= 29:
+            return
+        with self._conn:
+            columns = {
+                row["name"]
+                for row in self._conn.execute(
+                    "PRAGMA table_info(email_accounts)"
+                ).fetchall()
+            }
+            for name, definition in (
+                ("auth_method", "TEXT NOT NULL DEFAULT 'password'"),
+                ("oauth_tenant_id", "TEXT NOT NULL DEFAULT ''"),
+                ("oauth_client_id", "TEXT NOT NULL DEFAULT ''"),
+            ):
+                if name not in columns:
+                    self._conn.execute(
+                        f"ALTER TABLE email_accounts ADD COLUMN {name} {definition}"
+                    )
 
     def _migrate_cooperation_cases_v13(self, current: int) -> None:
         if current >= 13:
@@ -8606,6 +8630,9 @@ class Database:
         password_encrypted: str,
         key_fingerprint: str,
         daily_limit: int,
+        auth_method: str = "password",
+        oauth_tenant_id: str = "",
+        oauth_client_id: str = "",
         min_interval_seconds: int = 60,
         template_subject: str = "",
         template_body: str = "",
@@ -8644,7 +8671,10 @@ class Database:
         if not username:
             raise ValueError("SMTP 用户名不能为空")
         if not password_encrypted:
-            raise ValueError("SMTP 密码不能为空")
+            raise ValueError("SMTP 密码或客户端密钥不能为空")
+        auth_method = str(auth_method or "password").strip().lower()
+        if auth_method not in {"password", "microsoft_oauth"}:
+            raise ValueError("SMTP 认证方式无效")
         limit = max(0, min(500, int(daily_limit or 0)))
         now = utc_now()
         with self._conn:
@@ -8653,11 +8683,12 @@ class Database:
                 INSERT INTO email_accounts
                 (scope, owner_user_id, label, from_name, from_email, reply_to,
                  host, port, security, username, password_encrypted,
-                 key_fingerprint, daily_limit, min_interval_seconds,
+                 key_fingerprint, auth_method, oauth_tenant_id, oauth_client_id,
+                 daily_limit, min_interval_seconds,
                  template_subject, template_body, sender_title, sender_wechat,
                  timezone, window_start, window_end, weekdays, jitter_seconds,
                  auto_mark_contacted, enabled, created_by, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
                 """,
                 (
@@ -8673,6 +8704,9 @@ class Database:
                     username[:200],
                     password_encrypted,
                     str(key_fingerprint or ""),
+                    auth_method,
+                    str(oauth_tenant_id or "").strip()[:100],
+                    str(oauth_client_id or "").strip()[:100],
                     limit,
                     max(1, min(3600, int(min_interval_seconds or 60))),
                     str(template_subject or "").strip()[:200],
@@ -8735,6 +8769,9 @@ class Database:
             "username",
             "password_encrypted",
             "key_fingerprint",
+            "auth_method",
+            "oauth_tenant_id",
+            "oauth_client_id",
             "daily_limit",
             "min_interval_seconds",
             "template_subject",
@@ -8767,6 +8804,14 @@ class Database:
             if security not in EMAIL_SECURITY_MODES:
                 raise ValueError("SMTP 加密方式无效")
             updates["security"] = security
+        if "auth_method" in updates:
+            auth_method = str(updates["auth_method"] or "password").strip().lower()
+            if auth_method not in {"password", "microsoft_oauth"}:
+                raise ValueError("SMTP 认证方式无效")
+            updates["auth_method"] = auth_method
+        for name in ("oauth_tenant_id", "oauth_client_id"):
+            if name in updates:
+                updates[name] = str(updates[name] or "").strip()[:100]
         if "port" in updates:
             port = int(updates["port"])
             if port < 1 or port > 65535:
@@ -8818,6 +8863,9 @@ class Database:
             "security",
             "username",
             "password_encrypted",
+            "auth_method",
+            "oauth_tenant_id",
+            "oauth_client_id",
         }
         if connection_fields.intersection(updates):
             updates.update(
@@ -9252,6 +9300,7 @@ class Database:
                        lr.next_attempt_at,
                        ec.status AS campaign_status,
                        ec.paused_reason,
+                       ec.created_by AS campaign_created_by,
                        ec.name AS campaign_name,
                        ec.updated_at AS campaign_updated_at,
                        (SELECT MAX(r.sent_at) FROM email_recipients r
@@ -9784,6 +9833,14 @@ class Database:
                 "WHERE id = ? AND status IN ('draft', 'scheduled', 'sending', 'paused')",
                 (now, str(reason or "")[:200], now, int(campaign_id)),
             )
+            if cur.rowcount:
+                self._conn.execute(
+                    "UPDATE email_recipients SET status = 'skipped', claimed_at = NULL, "
+                    "error_code = 'cancelled', error_message = '已随发件活动取消', "
+                    "next_attempt_at = NULL, updated_at = ? "
+                    "WHERE campaign_id = ? AND status = 'pending'",
+                    (now, int(campaign_id)),
+                )
         if cur.rowcount == 0:
             raise ValueError("当前状态不能取消")
 

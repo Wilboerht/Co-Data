@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 from .config import Settings
 from .db import Database, utc_now
 from .email_crypto import EmailKeyError, decrypt_secret, key_fingerprint
-from .email_sender import EmailSendError, send_plain_email
+from .email_sender import EmailSendError, get_smtp_credential, send_plain_email
 from .email_signature import compose_email_bodies
 from .email_templates import creator_context, render_template
 
@@ -370,6 +370,9 @@ def _send_one(
         "from_name": campaign["from_name"],
         "from_email": campaign["from_email"],
         "reply_to": campaign["reply_to"],
+        "auth_method": campaign.get("auth_method") or "password",
+        "oauth_tenant_id": campaign.get("oauth_tenant_id") or "",
+        "oauth_client_id": campaign.get("oauth_client_id") or "",
     }
     message_id = str(recipient.get("message_id") or "").strip()
     if not message_id:
@@ -380,7 +383,10 @@ def _send_one(
     current_fingerprint = key_fingerprint()
     if fingerprint and current_fingerprint and fingerprint != current_fingerprint:
         raise EmailKeyError("加密密钥与发件账号不匹配，请重新保存 SMTP 密码")
-    password = decrypt_secret(str(campaign.get("password_encrypted") or ""))
+    password = get_smtp_credential(
+        campaign,
+        decrypt_secret(str(campaign.get("password_encrypted") or "")),
+    )
     creator = db.get_creator(
         str(recipient["creator_platform"]), str(recipient["creator_user_id"])
     ) or {}
@@ -597,6 +603,7 @@ def run_once(
         """
         SELECT c.*, a.id AS account_id, a.host, a.port, a.security, a.username,
                a.password_encrypted, a.key_fingerprint, a.from_name, a.from_email,
+               a.auth_method, a.oauth_tenant_id, a.oauth_client_id,
                a.reply_to, a.daily_limit AS account_daily_limit,
                a.min_interval_seconds AS account_min_interval,
                a.label AS account_label, a.sender_title, a.sender_wechat,
@@ -682,7 +689,18 @@ def run_once(
             "scheduled",
             "sending",
         ):
-            _release_recipient(db, int(recipient["id"]))
+            if current_campaign and str(current_campaign["status"]) == "cancelled":
+                _update_recipient(
+                    db,
+                    int(recipient["id"]),
+                    status="skipped",
+                    claimed_at=None,
+                    error_code="cancelled",
+                    error_message="已随发件活动取消",
+                    next_attempt_at=None,
+                )
+            else:
+                _release_recipient(db, int(recipient["id"]))
             continue
         creator_row = db.get_creator(
             str(recipient["creator_platform"]), str(recipient["creator_user_id"])

@@ -771,6 +771,39 @@ class DatabaseTests(unittest.TestCase):
         )
         self.assertEqual(self.db.get_round(1)["name"], "OLD-V24")
 
+    def test_schema_v28_adds_microsoft_oauth_columns(self) -> None:
+        self.db.close()
+        path = Path(self.tmp.name) / "legacy-v28"
+        path.mkdir()
+        legacy = sqlite3.connect(path / "codata.sqlite")
+        legacy.executescript(
+            SCHEMA.replace("    auth_method TEXT NOT NULL DEFAULT 'password',\n", "")
+            .replace("    oauth_tenant_id TEXT NOT NULL DEFAULT '',\n", "")
+            .replace("    oauth_client_id TEXT NOT NULL DEFAULT '',\n", "")
+        )
+        legacy.execute("PRAGMA user_version = 28")
+        legacy.execute(
+            "INSERT INTO rounds (id, name, status, created_at) "
+            "VALUES (1, 'OLD-V28', 'done', '2026-01-01')"
+        )
+        legacy.commit()
+        legacy.close()
+
+        self.db = Database(path)
+
+        columns = {
+            row["name"]
+            for row in self.db._conn.execute("PRAGMA table_info(email_accounts)")
+        }
+        self.assertTrue(
+            {"auth_method", "oauth_tenant_id", "oauth_client_id"}.issubset(columns)
+        )
+        self.assertEqual(
+            self.db._conn.execute("PRAGMA user_version").fetchone()[0],
+            SCHEMA_VERSION,
+        )
+        self.assertEqual(self.db.get_round(1)["name"], "OLD-V28")
+
     def test_cost_totals_survive_repeated_api_retention(self) -> None:
         round_id = self._seed_round()
         job_id = self.db.claim_job(round_id)
