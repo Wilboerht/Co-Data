@@ -12,17 +12,14 @@ import type {
   CreatorEmail,
   EmailAccount,
   EmailAccountInput,
-  EmailRecipient,
   EmailOutboxItem,
   EmailOutboxResponse,
   EmailSignature,
   EmailSignatureInput,
-  EmailTemplate,
   EmailTemplateInput,
   EmailTemplateRecord,
   EmailTemplateRecordInput,
   EmailSuppression,
-  EmailTarget,
   EmailWorkerStatus,
   CooperationWorkPayload,
   CreatorDetail,
@@ -284,23 +281,6 @@ export const api = {
       claimed: boolean;
     }>(`/creators/${platform}/${encodeURIComponent(userId)}/cooperation`, {
       method: "PATCH",
-      body: JSON.stringify(payload),
-    }),
-  batchUpdateCooperation: (payload: {
-    status: string;
-    items: {
-      platform: string;
-      user_id: string;
-      expected_status?: string;
-      expected_updated_at?: string;
-    }[];
-  }) =>
-    request<{
-      changed: number;
-      conflicts: { platform: string; user_id: string; reason: string }[];
-      claimed: number;
-    }>("/creators/cooperation/batch", {
-      method: "POST",
       body: JSON.stringify(payload),
     }),
   getCooperationCase: (caseId: number) =>
@@ -669,13 +649,6 @@ export const api = {
     request<EmailTemplateRecord>(`/email/templates/${templateId}/default`, {
       method: "POST",
     }),
-  getEmailTemplate: () =>
-    request<EmailTemplate>("/email/template"),
-  updateEmailTemplate: (payload: EmailTemplateInput) =>
-    request<EmailTemplate>("/email/template", {
-      method: "PUT",
-      body: JSON.stringify(payload),
-    }),
   previewEmailTemplate: (payload: EmailTemplateInput) =>
     request<{ subject: string; body: string }>("/email/template/preview", {
       method: "POST",
@@ -775,33 +748,6 @@ export const api = {
     request<CreatorEmail>(`/email/creator-emails/${emailId}/primary`, {
       method: "POST",
     }),
-  getEmailTargets: (query: {
-    search?: string;
-    platform?: string;
-    roundId?: number | null;
-    owner?: string;
-    hasEmail?: boolean | null;
-    page?: number;
-    pageSize?: number;
-  }) => {
-    const params = new URLSearchParams();
-    if (query.search) params.set("search", query.search);
-    if (query.platform) params.set("platform", query.platform);
-    if (query.roundId) params.set("round_id", String(query.roundId));
-    if (query.owner && query.owner !== "all") params.set("owner", query.owner);
-    if (query.hasEmail !== null && query.hasEmail !== undefined) {
-      params.set("has_email", String(query.hasEmail));
-    }
-    params.set("page", String(query.page ?? 1));
-    params.set("page_size", String(query.pageSize ?? 50));
-    return request<{
-      items: EmailTarget[];
-      total: number;
-      page: number;
-      page_size: number;
-    }>(`/email/targets?${params.toString()}`);
-  },
-
   getEmailSuppressions: () =>
     request<{ items: EmailSuppression[] }>("/email/suppressions"),
   addEmailSuppression: (payload: { email: string; reason?: string }) =>

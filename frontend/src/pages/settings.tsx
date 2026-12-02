@@ -296,7 +296,7 @@ export function SettingsPage() {
 
       {!settings.credentials_ok ? (
         <div className="border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          接口尚未配置：请至少填写 DataFlow 或 Rnote 的访问令牌，采集功能才可用。
+          接口尚未配置：请至少填写一个平台服务商的访问令牌（如 DataFlow、EveryInfra、TikHub），采集功能才可用。
         </div>
       ) : null}
 

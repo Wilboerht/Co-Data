@@ -358,13 +358,22 @@ class Pipeline:
             platform_code = entry["platform"]
             user_id = entry["user_id"]
             profile_url = entry.get("profile_url") or ""
+            numeric_uid = (
+                platform_code == "douyin"
+                and str(user_id).strip().isdigit()
+                and bool(getattr(provider, "supports_profile_by_id", False))
+            )
             try:
                 payload = self._call(
                     round_id,
                     platform_code,
                     "user",
-                    lambda user_id=user_id, profile_url=profile_url: provider.user(user_id, profile_url),
-                    {"userId": user_id},
+                    lambda user_id=user_id, profile_url=profile_url, numeric_uid=numeric_uid: (
+                        provider.user_by_id(user_id)
+                        if numeric_uid
+                        else provider.user(user_id, profile_url)
+                    ),
+                    {"uid" if numeric_uid else "userId": user_id},
                     cost=provider.user_cost_tokens,
                     label=f"round{round_id}_{provider.provider_id}_user_{user_id}",
                     path=provider.user_path,
@@ -376,6 +385,16 @@ class Pipeline:
                 if not creator.get("user_id"):
                     creator["user_id"] = user_id
                 self.db.upsert_creator(creator)
+                resolved_user_id = str(creator.get("user_id") or "")
+                if numeric_uid and resolved_user_id and resolved_user_id != user_id:
+                    remapped = self.db.remap_note_authors(
+                        platform_code, user_id, resolved_user_id
+                    )
+                    if remapped:
+                        print(
+                            f"[user] {user_id} -> {resolved_user_id}: "
+                            f"更新 {remapped} 条笔记作者"
+                        )
                 enriched += 1
                 consecutive_failures = 0
                 print(f"[user] {creator.get('nickname') or user_id}: 粉丝 {creator.get('fans')}")

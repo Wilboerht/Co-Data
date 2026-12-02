@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -372,7 +373,7 @@ class DatabaseTests(unittest.TestCase):
             started_at="2000-01-01T00:00:00+00:00",
             heartbeat_at="2000-01-01T00:00:00+00:00",
         )
-        with patch("codata.db.process_matches", return_value=True):
+        with patch("codata.persistence.rounds.process_matches", return_value=True):
             self.assertEqual(self.db.reconcile_stale_jobs(1), [])
         self.assertEqual(self.db.get_job(job_id)["status"], "running")
 
@@ -385,7 +386,7 @@ class DatabaseTests(unittest.TestCase):
             pid=424242,
             heartbeat_at="2000-01-01T00:00:00+00:00",
         )
-        with patch("codata.db.pid_alive", return_value=True):
+        with patch("codata.persistence.rounds.pid_alive", return_value=True):
             self.assertEqual(self.db.reconcile_stale_jobs(1), [])
         self.assertEqual(self.db.get_job(job_id)["status"], "pending")
 
@@ -460,7 +461,7 @@ class DatabaseTests(unittest.TestCase):
         job_id = self.db.claim_job(round_id)
         self.db.cancel_job(job_id)
         self.db.update_job(job_id, pid=424242)
-        with patch("codata.db.process_matches", return_value=True):
+        with patch("codata.persistence.rounds.process_matches", return_value=True):
             with self.assertRaises(JobBusyError):
                 self.db.claim_job(round_id)
             with self.assertRaises(ValueError):
@@ -468,7 +469,7 @@ class DatabaseTests(unittest.TestCase):
             impact = self.db.round_impact(round_id)
             self.assertTrue(impact["live_process"])
             self.assertFalse(impact["can_purge"])
-        with patch("codata.db.process_matches", return_value=False):
+        with patch("codata.persistence.rounds.process_matches", return_value=False):
             self.assertIsInstance(self.db.claim_job(round_id), int)
 
 
@@ -1769,6 +1770,77 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(result, {"api_calls": 1, "raw_files": 2})
         self.assertFalse(old_raw.exists())
         self.assertFalse(unreferenced.exists())
+
+    def test_numeric_uid_remap_merges_creator_rounds(self) -> None:
+        round_id = self._seed_round()
+        self.db.add_creator_round(round_id, "douyin", "123456789", status="adopted")
+        self.db._conn.execute(
+            "UPDATE creator_rounds SET tags_manual = ?, remark = ? "
+            "WHERE round_id = ? AND platform = 'douyin' AND user_id = ?",
+            ("重点", "保留备注", round_id, "123456789"),
+        )
+        self.db._conn.commit()
+        self.db.add_creator_round(round_id, "douyin", "MS4wLjABAAAAresolved")
+        self.db.remap_note_authors("douyin", "123456789", "MS4wLjABAAAAresolved")
+        rows = self.db._conn.execute(
+            "SELECT user_id, status, tags_manual, remark FROM creator_rounds "
+            "WHERE round_id = ? AND platform = 'douyin'",
+            (round_id,),
+        ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["user_id"], "MS4wLjABAAAAresolved")
+        self.assertEqual(rows[0]["status"], "adopted")
+        self.assertEqual(rows[0]["tags_manual"], "重点")
+        self.assertEqual(rows[0]["remark"], "保留备注")
+
+    def test_schema_source_does_not_repeat_index_names(self) -> None:
+        names = re.findall(
+            r"CREATE (?:UNIQUE )?INDEX IF NOT EXISTS ([A-Za-z0-9_]+)", SCHEMA
+        )
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_schema_indexes_are_unique_and_email_order_index_exists(self) -> None:
+        indexes = {
+            str(row["name"])
+            for row in self.db._conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'index' "
+                "AND name NOT LIKE 'sqlite_%'"
+            ).fetchall()
+        }
+        self.assertIn("idx_creator_emails_primary", indexes)
+        self.assertIn("idx_creator_emails_primary_order", indexes)
+
+    def test_export_snapshots_support_all_sorts_and_clean_up(self) -> None:
+        round_id = self._seed_round()
+        for sort in (
+            "fans",
+            "interaction",
+            "liked",
+            "posted",
+            "sample_likes",
+            "ratio",
+            "sample_average",
+            "nickname",
+            "data_round",
+            "updated_at",
+            "cooperation_updated_at",
+        ):
+            rows = list(
+                self.db.iter_creator_export(
+                    round_id, sort=sort, order="asc", page_size=1
+                )
+            )
+            self.assertEqual(len(rows), 2, sort)
+        lead_id = self.db.create_lead(platform="xhs", nickname="导出线索")
+        leads = list(
+            self.db.iter_lead_export(sort="created_at", order="asc", page_size=1)
+        )
+        self.assertIn(lead_id, {row["id"] for row in leads})
+        temp_tables = self.db._conn.execute(
+            "SELECT name FROM sqlite_temp_master "
+            "WHERE name LIKE '_codata_%_export_%'"
+        ).fetchall()
+        self.assertEqual(temp_tables, [])
 
 
 if __name__ == "__main__":

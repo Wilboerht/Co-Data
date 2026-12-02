@@ -92,6 +92,9 @@ class PlatformProviderRuntime:
     provider: ProviderRuntime
     search: Endpoint
     user: Endpoint
+    user_search: Endpoint
+    share_link: Endpoint
+    share_link_configured: bool = False
     enabled: bool = True
     auto_eligible: bool = True
 
@@ -171,7 +174,7 @@ class Registry:
         if requested in {"auto", "cheapest", "default"}:
             option = self.cheapest(platform_code)
             if not option:
-                raise PlatformConfigError("没有可用的采集服务商，请先配置 DataFlow 或 Rnote")
+                raise PlatformConfigError("没有可用的采集服务商，请先在设置中配置对应平台的访问令牌")
             return option
         option = platform.providers.get(requested)
         if not option:
@@ -191,12 +194,15 @@ class Registry:
             for option in platform.providers.values():
                 search = option.search.price
                 user = option.user.price
+                user_search = option.user_search.price
+                share_link = option.share_link.price
                 options.append(
                     {
                         "id": option.provider.id,
                         "label": option.provider.label,
                         "ready": option.ready,
                         "enabled": option.enabled,
+                        "auto_eligible": option.auto_eligible,
                         "search_cost_native": str(search.amount),
                         "search_currency": search.unit,
                         "search_cost_tokens": search.tokens(self.usd_cny, self.token_cny),
@@ -205,6 +211,14 @@ class Registry:
                         "user_currency": user.unit,
                         "user_cost_tokens": user.tokens(self.usd_cny, self.token_cny),
                         "user_cost_cny": str(user.cny(self.usd_cny, self.token_cny)),
+                        "user_search_cost_native": str(user_search.amount),
+                        "user_search_currency": user_search.unit,
+                        "user_search_cost_tokens": user_search.tokens(self.usd_cny, self.token_cny),
+                        "user_search_cost_cny": str(user_search.cny(self.usd_cny, self.token_cny)),
+                        "share_link_cost_native": str(share_link.amount),
+                        "share_link_currency": share_link.unit,
+                        "share_link_cost_tokens": share_link.tokens(self.usd_cny, self.token_cny),
+                        "share_link_cost_cny": str(share_link.cny(self.usd_cny, self.token_cny)),
                     }
                 )
             default = self.cheapest(platform.code)
@@ -238,6 +252,15 @@ def _price(value: Any, currency: Any, field: str) -> Price:
     if unit.lower() != "token" and unit.upper() not in {"USD", "CNY"}:
         raise PlatformConfigError(f"{field} 币种必须是 token、USD 或 CNY")
     return Price(_decimal(value, field), unit)
+
+
+def _optional_endpoint(value: Any, fallback: Endpoint, field: str) -> Endpoint:
+    if not isinstance(value, dict):
+        return fallback
+    return Endpoint(
+        path=_validate_path(str(value.get("path") or ""), f"{field}.path"),
+        price=_price(value.get("cost"), value.get("currency"), f"{field}.cost"),
+    )
 
 
 def _decimal(value: Any, field: str) -> Decimal:
@@ -432,24 +455,37 @@ def load_registry(
             user = endpoint_data.get("user")
             if not isinstance(search, dict) or not isinstance(user, dict):
                 raise PlatformConfigError(f"{platform_code}/{provider_id} 缺少 search 或 user")
+            search_endpoint = Endpoint(
+                path=_validate_path(str(search.get("path") or ""), f"{platform_code}.{provider_id}.search.path"),
+                price=_price(
+                    search.get("cost"),
+                    search.get("currency"),
+                    f"{platform_code}.{provider_id}.search.cost",
+                ),
+            )
+            user_endpoint = Endpoint(
+                path=_validate_path(str(user.get("path") or ""), f"{platform_code}.{provider_id}.user.path"),
+                price=_price(
+                    user.get("cost"),
+                    user.get("currency"),
+                    f"{platform_code}.{provider_id}.user.cost",
+                ),
+            )
             providers_for_platform[provider_id] = PlatformProviderRuntime(
                 provider=provider,
-                search=Endpoint(
-                    path=_validate_path(str(search.get("path") or ""), f"{platform_code}.{provider_id}.search.path"),
-                    price=_price(
-                        search.get("cost"),
-                        search.get("currency"),
-                        f"{platform_code}.{provider_id}.search.cost",
-                    ),
+                search=search_endpoint,
+                user=user_endpoint,
+                user_search=_optional_endpoint(
+                    endpoint_data.get("user_search"),
+                    search_endpoint,
+                    f"{platform_code}.{provider_id}.user_search",
                 ),
-                user=Endpoint(
-                    path=_validate_path(str(user.get("path") or ""), f"{platform_code}.{provider_id}.user.path"),
-                    price=_price(
-                        user.get("cost"),
-                        user.get("currency"),
-                        f"{platform_code}.{provider_id}.user.cost",
-                    ),
+                share_link=_optional_endpoint(
+                    endpoint_data.get("share_link"),
+                    user_endpoint,
+                    f"{platform_code}.{provider_id}.share_link",
                 ),
+                share_link_configured=isinstance(endpoint_data.get("share_link"), dict),
                 enabled=_as_bool(endpoint_data.get("enabled", True)),
                 auto_eligible=_as_bool(endpoint_data.get("auto_eligible", True)),
             )

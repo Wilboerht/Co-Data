@@ -14,7 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from codata.config import Settings
 from codata.db import Database
 from codata.identity import split_platform_identity
-from codata.lead_identity import LeadIdentityMismatch, verify_lead_identity
+from codata.lead_identity import (
+    LeadIdentityMismatch,
+    _provider_for,
+    verify_lead_identity,
+)
 from codata.leads import convert_lead
 from codata.matching import match_round_leads
 from codata.normalize import normalize_rnote_user, normalize_user_info
@@ -52,6 +56,8 @@ class FakeProvider(SimpleNamespace):
         user_error: Exception | None = None,
         search_error: Exception | None = None,
         user_cost_tokens: int = 1,
+        user_search_cost_tokens: int | None = None,
+        share_link_cost_tokens: int | None = None,
         search_cost_tokens: int = 1,
         last_attempts: int = 1,
         last_cost: int = 1,
@@ -61,10 +67,34 @@ class FakeProvider(SimpleNamespace):
             platform="xhs",
             user_price=Price(user_cost_tokens, "token"),
             user_path="/user",
+            user_search_path="/users/search",
+            share_link_path="/links/resolve",
             client=SimpleNamespace(
                 last_attempts=last_attempts, last_cost=last_cost
             ),
             user_cost_tokens=user_cost_tokens,
+            user_search_price=Price(
+                user_search_cost_tokens
+                if user_search_cost_tokens is not None
+                else search_cost_tokens,
+                "token",
+            ),
+            user_search_cost_tokens=(
+                user_search_cost_tokens
+                if user_search_cost_tokens is not None
+                else search_cost_tokens
+            ),
+            share_link_price=Price(
+                share_link_cost_tokens
+                if share_link_cost_tokens is not None
+                else user_cost_tokens,
+                "token",
+            ),
+            share_link_cost_tokens=(
+                share_link_cost_tokens
+                if share_link_cost_tokens is not None
+                else user_cost_tokens
+            ),
             search_price=Price(search_cost_tokens, "token"),
             search_path="/search",
             search_cost_tokens=search_cost_tokens,
@@ -146,6 +176,69 @@ class LeadIdentityTests(unittest.TestCase):
             split_platform_identity("instagram", "some_handle"),
             ("some_handle", "some_handle"),
         )
+
+    def test_auto_provider_skips_zero_balance_provider(self) -> None:
+        first = FakeProvider({})
+        first.supports_user_search = True
+        first.supports_balance = True
+        first.balance = lambda: SimpleNamespace(remaining_tokens=0)
+        second = FakeProvider({})
+        second.supports_user_search = True
+        second.supports_balance = True
+        second.balance = lambda: SimpleNamespace(remaining_tokens=100)
+        options = [SimpleNamespace(ready=True), SimpleNamespace(ready=True)]
+        registry = SimpleNamespace(
+            options=lambda platform: options,
+            cheapest_user=lambda platform: options[0],
+        )
+        builds = iter([first, second])
+        with (
+            patch("codata.lead_identity.load_registry", return_value=registry),
+            patch(
+                "codata.lead_identity.build_provider",
+                side_effect=lambda *args: next(builds),
+            ),
+        ):
+            chosen = _provider_for(
+                self.db,
+                self.settings,
+                "douyin",
+                "auto",
+                capability="supports_user_search",
+            )
+        self.assertIs(chosen, second)
+
+    def test_auto_provider_ignores_non_auto_eligible_provider(self) -> None:
+        manual = FakeProvider({})
+        manual.supports_user_search = True
+        manual.supports_balance = False
+        automatic = FakeProvider({})
+        automatic.supports_user_search = True
+        automatic.supports_balance = False
+        options = [
+            SimpleNamespace(ready=True, auto_eligible=False),
+            SimpleNamespace(ready=True, auto_eligible=True),
+        ]
+        registry = SimpleNamespace(
+            options=lambda platform: options,
+            cheapest_user=lambda platform: options[0],
+        )
+
+        def build(settings, option, platform):
+            return manual if option is options[0] else automatic
+
+        with (
+            patch("codata.lead_identity.load_registry", return_value=registry),
+            patch("codata.lead_identity.build_provider", side_effect=build),
+        ):
+            chosen = _provider_for(
+                self.db,
+                self.settings,
+                "douyin",
+                "auto",
+                capability="supports_user_search",
+            )
+        self.assertIs(chosen, automatic)
 
     def test_verify_preview_and_apply(self) -> None:
         lead_id = self.db.create_lead(
@@ -327,6 +420,284 @@ class LeadIdentityTests(unittest.TestCase):
         self.assertEqual(result["confidence"], "platform_handle")
         self.assertEqual(provider.search_calls, ["dy12345"])
         self.assertEqual(provider.user_calls, [sec_uid])
+
+    def test_douyin_numeric_profile_url_uses_profile_by_id(self) -> None:
+        sec_uid = "MS4wLjABAAAAnumeric-profile-secuid"
+        lead_id = self.db.create_lead(
+            platform="douyin",
+            nickname="抖音达人",
+            profile_url="https://www.douyin.com/user/123456789",
+            source_round_id=self.round_id,
+        )
+        provider = FakeProvider(
+            {
+                "code": 200,
+                "data": {
+                    "sec_uid": sec_uid,
+                    "unique_id": "dy12345",
+                    "nickname": "抖音达人",
+                },
+            }
+        )
+        provider.platform = "douyin"
+        provider.supports_profile_by_id = True
+        user_by_id_calls: list[str] = []
+
+        def user_by_id(user_id: str) -> dict:
+            user_by_id_calls.append(user_id)
+            provider.client.last_attempts = 1
+            provider.client.last_cost = provider.user_cost_tokens
+            return provider._payload
+
+        provider.user_by_id = user_by_id
+        provider.normalize_user = lambda payload, user_id: normalize_user_platform(
+            "douyin", payload, user_id
+        )
+        patches = self._patched(provider=provider)
+        with patches[0], patches[1]:
+            result = verify_lead_identity(self.db, self.settings, lead_id)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["resolved_user_id"], sec_uid)
+        self.assertEqual(user_by_id_calls, ["123456789"])
+        self.assertEqual(provider.user_calls, [])
+
+    def test_douyin_sec_uid_in_platform_handle_is_treated_as_user_id(self) -> None:
+        sec_uid = "MS4wLjABAAAAhandle-field-secuid"
+        lead_id = self.db.create_lead(
+            platform="douyin",
+            nickname="抖音达人",
+            platform_handle=sec_uid,
+            source_round_id=self.round_id,
+        )
+        provider = FakeProvider(
+            {
+                "code": 200,
+                "data": {
+                    "sec_uid": sec_uid,
+                    "unique_id": "dy12345",
+                    "nickname": "抖音达人",
+                },
+            }
+        )
+        provider.platform = "douyin"
+        provider.normalize_user = lambda payload, user_id: normalize_user_platform(
+            "douyin", payload, user_id
+        )
+        patches = self._patched(provider=provider)
+        with patches[0], patches[1]:
+            result = verify_lead_identity(self.db, self.settings, lead_id)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["confidence"], "account_id")
+        self.assertEqual(provider.search_calls, [])
+        self.assertEqual(provider.user_calls, [sec_uid])
+
+    def test_douyin_numeric_handle_resolves_via_user_search(self) -> None:
+        sec_uid = "MS4wLjABAAAAnumeric-handle-secuid"
+        lead_id = self.db.create_lead(
+            platform="douyin",
+            nickname="抖音达人",
+            platform_handle="123456789",
+            source_round_id=self.round_id,
+        )
+        provider = FakeProvider(
+            {
+                "code": 200,
+                "data": {
+                    "sec_uid": sec_uid,
+                    "unique_id": "123456789",
+                    "nickname": "抖音达人",
+                    "follower_count": 1000,
+                },
+            },
+            user_search_cost_tokens=3,
+            search_cost_tokens=15,
+        )
+        provider.platform = "douyin"
+        provider.supports_user_search = True
+
+        def search_users(keyword: str, page: int = 1, state=None) -> SearchResponse:
+            provider.client.last_attempts = 1
+            provider.client.last_cost = provider.user_search_cost_tokens
+            provider.search_calls.append(keyword)
+            return SearchResponse(
+                payload={},
+                items=[
+                    {
+                        "user_id": sec_uid,
+                        "douyin_id": "123456789",
+                        "nickname": "抖音达人",
+                    }
+                ],
+                state={},
+            )
+
+        provider.search_users = search_users
+        provider.normalize_user_search_item = lambda item: {
+            "platform": "douyin",
+            "user_id": item["user_id"],
+            "red_id": item.get("douyin_id") or "",
+            "nickname": item.get("nickname") or "",
+            "avatar": "",
+            "fans": None,
+            "profile_url": f"https://www.douyin.com/user/{item['user_id']}",
+        }
+        provider.normalize_user = lambda payload, user_id: normalize_user_platform(
+            "douyin", payload, user_id
+        )
+        patches = self._patched(provider=provider)
+        with patches[0], patches[1]:
+            result = verify_lead_identity(self.db, self.settings, lead_id)
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["resolved_user_id"], sec_uid)
+        self.assertEqual(provider.search_calls, ["123456789"])
+        self.assertEqual(provider.user_calls, [sec_uid])
+        self.assertEqual(result["search_cost"], 3)
+
+    def test_douyin_share_text_uses_link_extraction(self) -> None:
+        sec_uid = "MS4wLjABAAAAshare-text-secuid"
+        lead_id = self.db.create_lead(
+            platform="douyin",
+            nickname="抖音达人",
+            source_round_id=self.round_id,
+        )
+        provider = FakeProvider(
+            {
+                "code": 200,
+                "data": {
+                    "sec_uid": sec_uid,
+                    "unique_id": "dy12345",
+                    "nickname": "抖音达人",
+                },
+            },
+            share_link_cost_tokens=2,
+        )
+        provider.platform = "douyin"
+        provider.supports_link_extraction = True
+
+        def resolve_links(text: str) -> list[dict]:
+            provider.client.last_attempts = 1
+            provider.client.last_cost = provider.share_link_cost_tokens
+            return [
+                {
+                    "resource_type": "user",
+                    "resource_id": sec_uid,
+                    "url": f"https://www.douyin.com/user/{sec_uid}",
+                    "needs_expansion": False,
+                }
+            ]
+
+        provider.resolve_links = resolve_links
+        provider.normalize_user = lambda payload, user_id: normalize_user_platform(
+            "douyin", payload, user_id
+        )
+        share_text = (
+            "复制打开抖音，看看【抖音达人】的主页 "
+            f"https://www.douyin.com/user/{sec_uid}"
+        )
+        patches = self._patched(provider=provider)
+        with patches[0], patches[1]:
+            result = verify_lead_identity(
+                self.db, self.settings, lead_id, profile_url=share_text
+            )
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["resolved_user_id"], sec_uid)
+        self.assertEqual(provider.user_calls, [sec_uid])
+        self.assertEqual(result["search_cost"], 2)
+
+    def test_douyin_short_link_falls_back_to_capable_provider(self) -> None:
+        sec_uid = "MS4wLjABAAAAshort-link-fallback-secuid"
+        lead_id = self.db.create_lead(
+            platform="douyin",
+            nickname="抖音达人",
+            profile_url="https://v.douyin.com/short-link",
+            source_round_id=self.round_id,
+        )
+        first = FakeProvider({})
+        first.supports_link_extraction = True
+        second = FakeProvider(
+            {
+                "code": 200,
+                "data": {
+                    "sec_uid": sec_uid,
+                    "unique_id": "dy12345",
+                    "nickname": "抖音达人",
+                },
+            },
+            share_link_cost_tokens=2,
+        )
+        second.supports_share_link = True
+
+        def resolve_share_link(url: str) -> dict:
+            second.client.last_attempts = 1
+            second.client.last_cost = second.share_link_cost_tokens
+            return {
+                "kind": "user",
+                "id": sec_uid,
+                "url": f"https://www.douyin.com/user/{sec_uid}",
+            }
+
+        second.resolve_share_link = resolve_share_link
+        second.normalize_user = lambda payload, user_id: normalize_user_platform(
+            "douyin", payload, user_id
+        )
+        options = [SimpleNamespace(ready=True), SimpleNamespace(ready=True)]
+        registry = SimpleNamespace(
+            options=lambda platform: options,
+            resolve=lambda platform, code: options[0],
+            cheapest_user=lambda platform: options[0],
+        )
+        with (
+            patch("codata.lead_identity.load_registry", return_value=registry),
+            patch(
+                "codata.lead_identity.build_provider",
+                side_effect=lambda settings, option, platform: (
+                    first if option is options[0] else second
+                ),
+            ),
+        ):
+            result = verify_lead_identity(
+                self.db,
+                self.settings,
+                lead_id,
+                provider_code="everyinfra",
+            )
+        self.assertEqual(result["status"], "verified")
+        self.assertEqual(result["resolved_user_id"], sec_uid)
+        self.assertEqual(second.user_calls, [sec_uid])
+        self.assertEqual(result["search_cost"], 2)
+
+    def test_douyin_short_link_needs_expansion_without_short_link_provider(
+        self,
+    ) -> None:
+        lead_id = self.db.create_lead(
+            platform="douyin",
+            nickname="抖音达人",
+            profile_url="https://v.douyin.com/short-link",
+            source_round_id=self.round_id,
+        )
+        provider = FakeProvider({}, share_link_cost_tokens=2)
+        provider.platform = "douyin"
+        provider.supports_link_extraction = True
+
+        def resolve_links(text: str) -> list[dict]:
+            provider.client.last_attempts = 1
+            provider.client.last_cost = provider.share_link_cost_tokens
+            return [
+                {
+                    "resource_type": "short_link",
+                    "resource_id": "",
+                    "needs_expansion": True,
+                }
+            ]
+
+        provider.resolve_links = resolve_links
+        patches = self._patched(provider=provider)
+        with patches[0], patches[1]:
+            result = verify_lead_identity(self.db, self.settings, lead_id)
+        self.assertEqual(result["status"], "not_found")
+        self.assertIn("需要展开", result["note"])
+        self.assertEqual(result["cost"], 2)
+        self.assertFalse(provider.user_calls)
 
     def test_douyin_strong_id_conflict_is_mismatch(self) -> None:
         requested = "MS4wLjABAAAArequested-secuid"

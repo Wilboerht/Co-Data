@@ -46,16 +46,28 @@ Open <http://127.0.0.1:8501>. On Windows you can also run `start_panel.bat`.
 
 Supported providers include DataFlow, Rnote, EveryInfra, TikHub, JustOneAPI, SocialDataX, and RedFoxHub. Provider hosts, prices, and selection policy live in `config/platforms.json`; secrets belong in `.env`.
 
+### Douyin providers
+
+- **EveryInfra** (`EVERYINFRA_API_KEY`): cheapest for Douyin profiles, creator search, and `profile_by_id`, with competitive search pricing; `resolve_links` can identify full Douyin links in share text when supplied for verification but cannot expand `v.douyin.com` short links.
+- **TikHub** (`TIKHUB_API_KEY`): fallback provider and the recommended short-link resolver; Douyin search is billed at $0.01/request and most profile/web endpoints at about $0.001/request.
+- **JustOneAPI** (`JUSTONEAPI_TOKEN`): another fallback for search, profiles, creator search, and short links; endpoint prices are shown in its dashboard.
+- **DataFlow/Rnote** do not provide Douyin keyword search or profile lookup; DataFlow CLI only covers Douyin video/comments.
+- A round preflights provider balance and falls back across `auto_eligible` providers before starting; once a round is running it does not switch providers automatically. If a provider fails mid-round, rerun the round with TikHub/JustOneAPI or raise `CODATA_PROVIDER_TIMEOUT` for slow EveryInfra searches.
+- Check configured providers with `uv run codata-admin config-check`, and query balances from the Settings page before starting a Douyin round. `user_search`/`share_link` prices for providers without a public price list (JustOneAPI, SocialDataX, RedFoxHub) are manual configuration; verify them before setting `auto_eligible` to true.
+
 ## Project Structure
 
 ```text
-src/codata/       FastAPI app, collection pipeline, providers, storage
-frontend/         React panel (Vite)
-config/           Platform and provider configuration
-deploy/           systemd unit and Nginx example
-docs/             使用手册
-tests/            Backend unit tests
-data/             SQLite database, raw responses, logs (gitignored)
+src/codata/          Collection pipeline, providers, CLI, storage
+src/codata/http_api/ FastAPI app, routers, schemas, shared API helpers
+src/codata/persistence/ SQLite connection and domain persistence mixins
+src/codata/api_server.py, db.py  Compatibility shims for legacy imports
+frontend/            React panel (Vite)
+config/              Platform and provider configuration
+deploy/              systemd unit and Nginx example
+docs/                使用手册
+tests/               Backend unit tests
+data/                SQLite database, raw responses, logs (gitignored)
 ```
 
 ## Commands
@@ -97,7 +109,7 @@ npm --prefix frontend test                    # frontend interaction tests
 - Both SQLite backup files and full backup directories are retained for 90 days and capped at 10 recent entries by default (`CODATA_BACKUP_RETENTION_DAYS` / `CODATA_BACKUP_RETENTION_COUNT`; 0 disables the corresponding rule). Use `codata-admin backups-prune` for a dry-run. Full backup directories are created with owner-only permissions where the operating system supports POSIX modes.
 - New/reset passwords require at least 8 characters (max 200) and must differ from the current password.
 - Provider requests do not inherit `HTTP_PROXY`/`HTTPS_PROXY` by default; set `CODATA_PROVIDER_TRUST_ENV=true` only if a proxy is required.
-- Provider prices are read from `config/platforms.json` at runtime for the web panel and CLI estimates; built-in 45/90 token defaults are only fallbacks when the platform config is unavailable.
+- Provider prices are read from `config/platforms.json` at runtime for the web panel and CLI estimates; built-in 45/90 token defaults are only fallbacks when the platform config is unavailable. Each provider can set separate `search`, `user`, `user_search`, and `share_link` prices; missing `user_search`/`share_link` entries fall back to `search`/`user`.
 - Excel imports apply cooperation status as a new case when there is no open case and report skipped/conflicting rows as warnings; `codata-migrate-leads` moves cooperation cases to the resolved account and keeps the legacy creator when both sides have open cases.
 - Raw upstream responses are kept under `data/raw/` for re-parsing. Raw files and API calls are retained for 365 days by default; set `CODATA_RAW_RETENTION_DAYS` / `CODATA_API_CALL_RETENTION_DAYS` to 0 for indefinite retention. Deleting expired API details preserves their round/job cost totals in aggregate tables without double-counting later retention runs.
 - Rounds should be archived rather than purged; permanent deletion is admin-only, requires confirmation, refuses rounds linked to leads, and creates a database backup.
@@ -105,6 +117,7 @@ npm --prefix frontend test                    # frontend interaction tests
 - For public deployment, use Nginx + HTTPS and see `deploy/README.md`.
 - `start_lan.bat` serves plain HTTP on the LAN for trusted networks only; it injects the current private IPv4s into the Host/Origin allowlists and adds a LAN-scoped firewall rule. Use HTTPS or a private tunnel for anything beyond a trusted office LAN.
 - Release platforms are Xiaohongshu and Douyin. Bilibili, Zhihu and Instagram stay in the codebase but are disabled in `config/platforms.json` until their provider contracts are smoke-tested.
+- Douyin rounds require a provider with Douyin search/profile support (EveryInfra, TikHub, JustOneAPI, SocialDataX, or RedFoxHub); DataFlow/Rnote only cover Xiaohongshu. EveryInfra is the cheapest for Douyin profiles and creator search, while TikHub is the fallback and is needed to expand `v.douyin.com` short links unless JustOneAPI is configured. EveryInfra can extract full Douyin links from share text but cannot expand short links. If EveryInfra search calls exceed the default timeout, raise `CODATA_PROVIDER_TIMEOUT` (for example to 60) or use TikHub for search.
 - All members can edit reviews and cooperation; follow-up ownership is a responsibility marker, not an edit lock. Permanent delete, restore and system settings remain admin-only.
 - Providers marked `auto_eligible` are the only ones the automatic selector may use. Unverified providers remain manually selectable until a live smoke test records their real response fixtures.
 - Automatic outreach requires `CODATA_PUBLIC_URL`; the API refuses to queue or schedule email without it so every message carries a working unsubscribe link. Optional `CODATA_SMTP_ALLOWED_HOSTS` and `CODATA_EMAIL_ALLOWED_FROM_DOMAINS` restrict SMTP hosts and sender identity.

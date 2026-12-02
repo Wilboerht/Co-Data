@@ -313,7 +313,10 @@ export function TaskDetailPage() {
   const rerunSearchCalls = (round?.keyword_details?.length ?? 0) * (round?.pages ?? 1);
   const rerunUserCalls = round?.max_creators ?? rerunSearchCalls * 10;
   const estimatedRerunTokens = (() => {
-    const candidates = providerOptions.filter((item) => item.ready && item.enabled);
+    const readyCandidates = providerOptions.filter((item) => item.ready && item.enabled);
+    const candidates = providerValue === "auto"
+      ? readyCandidates.filter((item) => item.auto_eligible !== false)
+      : readyCandidates;
     const selected = providerValue === "auto"
       ? candidates.reduce<(typeof providerOptions)[number] | undefined>((best, item) => {
           const total = rerunSearchCalls * item.search_cost_tokens + rerunUserCalls * item.user_cost_tokens;

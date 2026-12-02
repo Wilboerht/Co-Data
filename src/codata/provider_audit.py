@@ -13,12 +13,26 @@ def provider_call_cost(
 ) -> dict[str, Any]:
     client = provider.client
     attempts = max(1, int(getattr(client, "last_attempts", 0) or 1))
-    unit_tokens = provider.search_cost_tokens if kind.startswith("search") else provider.user_cost_tokens
+    if kind == "search_users":
+        unit_tokens = getattr(provider, "user_search_cost_tokens", None)
+        if unit_tokens is None:
+            unit_tokens = provider.search_cost_tokens
+        price = getattr(provider, "user_search_price", None) or provider.search_price
+    elif kind == "share_link":
+        unit_tokens = getattr(provider, "share_link_cost_tokens", None)
+        if unit_tokens is None:
+            unit_tokens = provider.user_cost_tokens
+        price = getattr(provider, "share_link_price", None) or provider.user_price
+    elif kind.startswith("search"):
+        unit_tokens = provider.search_cost_tokens
+        price = provider.search_price
+    else:
+        unit_tokens = provider.user_cost_tokens
+        price = provider.user_price
     reported = int(getattr(client, "last_cost", 0) or 0)
     tokens = reported
     if tokens <= 0 and fallback:
         tokens = unit_tokens * attempts
-    price = provider.search_price if kind.startswith("search") else provider.user_price
     native = (
         float(price.amount) * attempts
         if price is not None and (reported > 0 or fallback)
@@ -44,7 +58,14 @@ def call_provider(
     job_id: int | None = None,
 ) -> Any:
     started = time.perf_counter()
-    path = provider.search_path if kind.startswith("search") else provider.user_path
+    if kind == "search_users":
+        path = getattr(provider, "user_search_path", "") or provider.search_path
+    elif kind == "share_link":
+        path = getattr(provider, "share_link_path", "") or provider.user_path
+    elif kind.startswith("search"):
+        path = provider.search_path
+    else:
+        path = provider.user_path
     try:
         result = fn()
     except Exception as exc:

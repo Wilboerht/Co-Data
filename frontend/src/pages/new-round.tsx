@@ -75,7 +75,7 @@ export function NewRoundPage() {
   const searchCalls = words.length * pages;
   const userCalls = maxCreators === null ? searchCalls * 10 : maxCreators;
   const automaticProvider = providerOptions
-    .filter((item) => item.ready && item.enabled)
+    .filter((item) => item.ready && item.enabled && item.auto_eligible !== false)
     .reduce<(typeof providerOptions)[number] | undefined>((best, item) => {
       if (!best) return item;
       const total = searchCalls * item.search_cost_tokens + userCalls * item.user_cost_tokens;
@@ -191,7 +191,7 @@ export function NewRoundPage() {
       ) : null}
       {!credentialsOk ? (
         <div className="border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          接口尚未配置。请在设置页配置 DataFlow 或 Rnote 访问令牌。
+          当前平台的服务商尚未配置。请在设置页配置对应服务商的访问令牌（如 DataFlow、EveryInfra、TikHub 等）。
         </div>
       ) : null}
 

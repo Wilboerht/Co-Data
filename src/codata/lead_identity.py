@@ -66,6 +66,20 @@ def _is_not_found_error(exc: Exception) -> bool:
     return any(token in text for token in ("not found", "不存在", "未找到"))
 
 
+def _provider_balance_state(provider) -> bool | None:
+    balance_fn = getattr(provider, "balance", None)
+    if balance_fn is None or not getattr(provider, "supports_balance", True):
+        return True
+    try:
+        balance = balance_fn()
+    except Exception:
+        return None
+    remaining = getattr(balance, "remaining_tokens", None)
+    if remaining is None:
+        return None
+    return int(remaining) > 0
+
+
 _DIGIT_ID_PLATFORMS = {"weibo", "weibo_live", "bilibili", "douyin", "taobao", "kuaishou"}
 _HANDLE_IDENTIFIER_PLATFORMS = {"instagram", "zhihu"}
 
@@ -219,17 +233,27 @@ def _provider_for(
     registry = load_registry(settings)
     if provider_code in {"auto", "cheapest", "default"}:
         if capability and hasattr(registry, "options"):
+            unknown_option = None
             for option in registry.options(platform):
-                if not option.ready:
+                if not option.ready or not getattr(option, "auto_eligible", True):
                     continue
                 candidate = build_provider(settings, option, platform)
-                if bool(getattr(candidate, capability, False)):
+                if not bool(getattr(candidate, capability, False)):
+                    candidate.close()
+                    continue
+                balance_state = _provider_balance_state(candidate)
+                if balance_state is True:
                     return candidate
+                if balance_state is None and unknown_option is None:
+                    unknown_option = option
                 candidate.close()
-            raise ValueError("没有支持该操作的服务商，请检查服务商配置")
-        option = registry.cheapest_user(platform)
-        if option is None:
-            raise ValueError("没有可用的采集服务商，请先在设置中配置")
+            if unknown_option is None:
+                raise ValueError("所有支持该操作的服务商余额不足，请充值或切换服务商")
+            option = unknown_option
+        else:
+            option = registry.cheapest_user(platform)
+            if option is None:
+                raise ValueError("没有可用的采集服务商，请先在设置中配置")
     else:
         option = registry.resolve(platform, provider_code)
     provider = build_provider(settings, option, platform)
@@ -276,7 +300,14 @@ def resolve_lead_identity(
         elif raw_account:
             requested_handle = raw_account
         if raw_handle:
-            requested_handle = raw_handle
+            if raw_handle.upper().startswith("MS4WLJAB") and is_probable_user_id(
+                platform, raw_handle
+            ):
+                if not requested_user_id and not requested_numeric_id:
+                    requested_user_id = raw_handle
+                requested_handle = ""
+            else:
+                requested_handle = raw_handle
     else:
         if raw_account and (
             platform != "xhs" or is_probable_user_id(platform, raw_account)
@@ -297,6 +328,10 @@ def resolve_lead_identity(
         if profile_id and (platform != "xhs" or is_probable_user_id(platform, profile_id))
         else ""
     )
+    if profile_candidate and platform == "douyin" and profile_candidate.isdigit():
+        if not requested_numeric_id:
+            requested_numeric_id = profile_candidate
+        profile_candidate = ""
     requested_handle = requested_handle.lstrip("@").strip()
     if profile_candidate and not requested_user_id:
         requested_user_id = profile_candidate
@@ -359,6 +394,31 @@ def resolve_lead_identity(
             provider = _provider_for(
                 db, settings, platform, provider_code, capability=None
             )
+        elif capability == "supports_share_link" and platform == "douyin":
+            provider = None
+            if provider_code not in {"auto", "cheapest", "default"}:
+                try:
+                    provider = _provider_for(
+                        db,
+                        settings,
+                        platform,
+                        "auto",
+                        capability="supports_share_link",
+                    )
+                except ValueError:
+                    provider = None
+            if provider is None:
+                try:
+                    provider = _provider_for(
+                        db,
+                        settings,
+                        platform,
+                        provider_code,
+                        capability="supports_link_extraction",
+                    )
+                except ValueError:
+                    result.update(status="not_found", note=str(exc)[:500])
+                    return result
         elif capability:
             result.update(status="not_found", note=str(exc)[:500])
             return result
@@ -383,6 +443,13 @@ def resolve_lead_identity(
             kind = "numeric_id"
         elif profile_candidate and candidate == profile_candidate:
             kind = "user_id"
+        elif (
+            platform == "douyin"
+            and requested_handle
+            and candidate == requested_handle
+            and candidate.isdigit()
+        ):
+            kind = "handle"
         else:
             kind = _candidate_kind(platform, candidate)
         if kind == "short_link":
@@ -432,22 +499,82 @@ def resolve_lead_identity(
                 result["search_cost"] = int(link_cost.get("tokens") or 0)
                 kind = "user_id"
             elif platform == "douyin":
-                if not getattr(provider, "supports_share_link", False):
+                supports_share = bool(
+                    getattr(provider, "supports_share_link", False)
+                )
+                supports_extract = bool(
+                    getattr(provider, "supports_link_extraction", False)
+                )
+                if not supports_share and not supports_extract:
                     result.update(
                         status="not_found",
                         note="当前服务商不支持解析抖音短链，请粘贴完整主页链接或 secUid",
                     )
                     return result
                 try:
-                    resolved_link = call_provider(
-                        db,
-                        provider,
-                        "share_link",
-                        lambda: provider.resolve_share_link(short_link),
-                        params={"url": short_link},
-                        round_id=round_id,
-                        label=f"lead{lead_id}_share_link_{provider_id}",
-                    )
+                    if supports_share:
+                        resolved_link = call_provider(
+                            db,
+                            provider,
+                            "share_link",
+                            lambda: provider.resolve_share_link(short_link),
+                            params={"url": short_link},
+                            round_id=round_id,
+                            label=f"lead{lead_id}_share_link_{provider_id}",
+                        )
+                    else:
+                        rows = call_provider(
+                            db,
+                            provider,
+                            "share_link",
+                            lambda: provider.resolve_links(short_link),
+                            params={"text": short_link},
+                            round_id=round_id,
+                            label=f"lead{lead_id}_resolve_links_{provider_id}",
+                        )
+                        resolved_link = {}
+                        for row in rows or []:
+                            if not isinstance(row, dict):
+                                continue
+                            if (
+                                str(row.get("resource_type") or "") == "user"
+                                and row.get("resource_id")
+                            ):
+                                resolved_link = {
+                                    "kind": "user",
+                                    "id": str(row.get("resource_id")),
+                                    "url": str(row.get("url") or short_link),
+                                }
+                                break
+                        if not resolved_link:
+                            needs_expansion = any(
+                                bool(row.get("needs_expansion"))
+                                for row in rows or []
+                                if isinstance(row, dict)
+                            )
+                            link_cost = provider_call_cost(provider, "share_link")
+                            total_cost += int(link_cost.get("tokens") or 0)
+                            total_native += float(link_cost.get("native") or 0)
+                            total_estimated += int(link_cost.get("tokens") or 0)
+                            total_attempts += int(link_cost.get("attempts") or 0)
+                            total_currency = str(
+                                link_cost.get("currency") or total_currency
+                            )
+                            result.update(
+                                status="not_found",
+                                note=(
+                                    "抖音短链需要展开，请粘贴完整主页链接或 secUid"
+                                    "（或配置 TikHub/JustOneAPI）"
+                                    if needs_expansion
+                                    else "未从分享文本中识别到抖音主页链接，请粘贴完整主页链接或 secUid"
+                                ),
+                                cost=total_cost,
+                                cost_native=total_native,
+                                cost_currency=total_currency,
+                                estimated_cost=total_estimated,
+                                attempts=total_attempts,
+                            )
+                            return result
                 except Exception as exc:
                     estimated = provider_call_cost(provider, "share_link")
                     result.update(
@@ -458,16 +585,6 @@ def resolve_lead_identity(
                         attempts=estimated["attempts"],
                     )
                     return result
-                resolved_kind = str(resolved_link.get("kind") or "")
-                resolved_value = str(resolved_link.get("id") or "")
-                if resolved_kind != "user" or not resolved_value:
-                    result.update(
-                        status="not_found",
-                        note="该短链不是达人主页，请粘贴抖音主页链接或 secUid",
-                    )
-                    return result
-                candidate = resolved_value
-                result["resolution"] = "short_link"
                 link_cost = provider_call_cost(provider, "share_link")
                 total_cost += int(link_cost.get("tokens") or 0)
                 total_native += float(link_cost.get("native") or 0)
@@ -475,6 +592,21 @@ def resolve_lead_identity(
                 total_attempts += int(link_cost.get("attempts") or 0)
                 total_currency = str(link_cost.get("currency") or total_currency)
                 result["search_cost"] = int(link_cost.get("tokens") or 0)
+                resolved_kind = str(resolved_link.get("kind") or "")
+                resolved_value = str(resolved_link.get("id") or "")
+                if resolved_kind != "user" or not resolved_value:
+                    result.update(
+                        status="not_found",
+                        note="该链接不是达人主页，请粘贴抖音主页链接或 secUid",
+                        cost=total_cost,
+                        cost_native=total_native,
+                        cost_currency=total_currency,
+                        estimated_cost=total_estimated,
+                        attempts=total_attempts,
+                    )
+                    return result
+                candidate = resolved_value
+                result["resolution"] = "short_link"
                 kind = "user_id"
             else:
                 result.update(

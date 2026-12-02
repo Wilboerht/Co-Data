@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from fastapi.testclient import TestClient
 
 from codata import api_server
+from codata.http_api.routers import settings as settings_router
 from codata.auth import hash_password
 from codata.config import Settings
 from codata.db import Database
@@ -677,6 +678,13 @@ class ApiTests(unittest.TestCase):
             self.assertEqual({item["user_id"] for item in remaining}, {"u1", "u2"})
         finally:
             stream.close()
+            self.assertEqual(
+                stream_db._conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_temp_master "
+                    "WHERE name LIKE '_codata_%_export_%'"
+                ).fetchone()[0],
+                0,
+            )
             stream_db.close()
 
     def test_lead_export_uses_read_snapshot(self) -> None:
@@ -707,6 +715,13 @@ class ApiTests(unittest.TestCase):
             self.assertNotIn(new_id, {item["id"] for item in remaining})
         finally:
             stream.close()
+            self.assertEqual(
+                stream_db._conn.execute(
+                    "SELECT COUNT(*) FROM sqlite_temp_master "
+                    "WHERE name LIKE '_codata_%_export_%'"
+                ).fetchone()[0],
+                0,
+            )
             stream_db.close()
 
     def test_blank_leads_are_rejected(self) -> None:
@@ -773,12 +788,6 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(len(queue["items"]), 1)
         self.assertEqual(queue["items"][0]["nickname"], "咖啡师")
 
-        efficiency = self.client.get("/api/dashboard/efficiency?limit=6").json()
-        self.assertEqual(len(efficiency["items"]), 1)
-        self.assertEqual(efficiency["items"][0]["round_id"], self.round_id)
-        self.assertEqual(efficiency["items"][0]["creators"], 1)
-        self.assertEqual(efficiency["items"][0]["adopted"], 0)
-        self.assertEqual(efficiency["totals"]["creators"], 1)
 
         activity = self.client.get(
             "/api/dashboard/activity?days=30&tz_offset=480"
@@ -1393,19 +1402,18 @@ class ApiTests(unittest.TestCase):
             )
             self.assertEqual(updated_account.status_code, 200, updated_account.text)
 
-            empty_template = self.client.get("/api/email/template")
-            self.assertEqual(empty_template.status_code, 200, empty_template.text)
-            self.assertEqual(empty_template.json()["subject"], "")
-            updated_template = self.client.put(
-                "/api/email/template",
+            created_template = self.client.post(
+                "/api/email/templates",
                 json={
-                    "subject": "合作邀请 {{nickname}}",
-                    "body": "你好 {{nickname}}",
+                    "name": "????",
+                    "subject": "???? {{nickname}}",
+                    "body": "?? {{nickname}}",
+                    "scope": "shared",
+                    "is_default": True,
                 },
             )
-            self.assertEqual(updated_template.status_code, 200, updated_template.text)
             self.assertEqual(
-                updated_template.json()["subject"], "合作邀请 {{nickname}}"
+                created_template.status_code, 200, created_template.text
             )
             preview = self.client.post(
                 "/api/email/template/preview",
@@ -1522,9 +1530,7 @@ class ApiTests(unittest.TestCase):
             self.client.delete(f"/api/email/templates/{second_id}").status_code,
             400,
         )
-        legacy = self.client.get("/api/email/template")
-        self.assertEqual(legacy.status_code, 200, legacy.text)
-        self.assertEqual(legacy.json()["subject"], "合作邀请 {{nickname}}")
+
 
     def test_email_signature_and_logo(self) -> None:
         updated = self.client.put(
@@ -1588,279 +1594,45 @@ class ApiTests(unittest.TestCase):
             anonymous.get("/api/email/signature/logo").status_code, 404
         )
 
-    def test_email_campaigns_targets_and_suppressions(self) -> None:
-        import tempfile as _tempfile
+    def test_email_suppressions_and_unsubscribe(self) -> None:
+        suppression = self.client.post(
+            "/api/email/suppressions",
+            json={"email": "creator@example.com", "reason": "????"},
+        )
+        self.assertEqual(suppression.status_code, 200, suppression.text)
+        suppression_id = suppression.json()["id"]
+        self.assertEqual(
+            self.client.delete(
+                f"/api/email/suppressions/{suppression_id}"
+            ).status_code,
+            200,
+        )
 
-        key_tmp = _tempfile.TemporaryDirectory()
-        old_key = os.environ.get("CODATA_EMAIL_KEY_FILE")
-        os.environ["CODATA_EMAIL_KEY_FILE"] = str(Path(key_tmp.name) / "email.key")
-        try:
-            account = self.client.post(
-                "/api/email/accounts",
-                json={
-                    "scope": "personal",
-                    "label": "发件",
-                    "from_name": "运营",
-                    "from_email": "ops@example.com",
-                    "host": "smtp.example.com",
-                    "port": 587,
-                    "username": "ops@example.com",
-                    "password": "secret",
-                },
+        with Database(self.settings.output_dir) as db:
+            token = db.create_email_unsubscribe_token(
+                email="unsub@example.com",
+                creator_platform="xhs",
+                creator_user_id="u1",
+                campaign_id=1,
+                recipient_id=1,
             )
-            self.assertEqual(account.status_code, 200, account.text)
-            account_id = account.json()["id"]
-            self.assertEqual(account.json()["min_interval_seconds"], 60)
-            status = self.client.get("/api/email/worker-status")
-            self.assertEqual(status.status_code, 200, status.text)
-            self.assertIn("stale", status.json())
-            self.assertTrue(status.json()["stale"])
-            adopted = self.client.patch(
-                f"/api/rounds/{self.round_id}/creators/xhs/u1",
-                json={"status": "adopted"},
+        anonymous = TestClient(api_server.app, base_url="http://127.0.0.1")
+        page = anonymous.get(f"/api/email/unsubscribe?token={token}")
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertIn("\u786e\u8ba4\u9000\u8ba2", page.text)
+        confirm = anonymous.post(f"/api/email/unsubscribe?token={token}")
+        self.assertEqual(confirm.status_code, 200, confirm.text)
+        self.assertIn("\u5df2\u9000\u8ba2", confirm.text)
+        with Database(self.settings.output_dir) as db:
+            self.assertIsNotNone(
+                db._conn.execute(
+                    "SELECT 1 FROM email_suppressions "
+                    "WHERE email_normalized = 'unsub@example.com'"
+                ).fetchone()
             )
-            self.assertEqual(adopted.status_code, 200, adopted.text)
-            email = self.client.post(
-                "/api/creators/xhs/u1/emails",
-                json={"email": "creator@example.com", "is_primary": True},
+            self.assertTrue(
+                db.get_email_unsubscribe_token(token)["already_used"]
             )
-            self.assertEqual(email.status_code, 200, email.text)
-
-            targets = self.client.get(
-                "/api/email/targets?platform=xhs&search=u1"
-            ).json()
-            self.assertEqual(targets["total"], 1)
-            self.assertEqual(targets["items"][0]["email"], "creator@example.com")
-
-
-            preview = self.client.post(
-                "/api/email/campaigns/preview",
-                json={
-                    "subject": "Hi {{nickname}}",
-                    "body": "{{platform}} {{user_id}}",
-                    "platform": "xhs",
-                    "user_id": "u1",
-                },
-            )
-            self.assertEqual(preview.status_code, 200, preview.text)
-            self.assertIn("咖啡师", preview.json()["subject"])
-
-            invalid = self.client.post(
-                "/api/email/campaigns",
-                json={
-                    "name": "无效任务",
-                    "account_id": account_id,
-                    "subject": "合作邀请",
-                    "body": "你好",
-                    "recipients": [
-                        {
-                            "platform": "xhs",
-                            "user_id": "u1",
-                            "email": "partial@example.com",
-                        },
-                        {
-                            "platform": "xhs",
-                            "user_id": "missing",
-                            "email": "bad-email",
-                        },
-                    ],
-                },
-            )
-            self.assertEqual(invalid.status_code, 400, invalid.text)
-            with Database(self.settings.output_dir) as db:
-                self.assertEqual(
-                    db._conn.execute(
-                        "SELECT COUNT(*) AS n FROM email_campaigns"
-                    ).fetchone()["n"],
-                    0,
-                )
-                self.assertNotIn(
-                    "partial@example.com",
-                    [item["email_normalized"] for item in db.creator_emails("xhs", "u1")],
-                )
-            unknown = self.client.post(
-                "/api/email/campaigns",
-                json={
-                    "name": "未知变量",
-                    "account_id": account_id,
-                    "subject": "Hi {{unknown}}",
-                    "body": "你好",
-                    "recipients": [
-                        {
-                            "platform": "xhs",
-                            "user_id": "u1",
-                            "email": "creator@example.com",
-                        }
-                    ],
-                },
-            )
-            self.assertEqual(unknown.status_code, 400, unknown.text)
-
-            created = self.client.post(
-                "/api/email/campaigns",
-                json={
-                    "name": "首轮外联",
-                    "account_id": account_id,
-                    "subject": "合作邀请 {{nickname}}",
-                    "body": "你好 {{nickname}}",
-                    "schedule": False,
-                    "recipients": [
-                        {
-                            "platform": "xhs",
-                            "user_id": "u1",
-                            "email": "creator@example.com",
-                        }
-                    ],
-                },
-            )
-            self.assertEqual(created.status_code, 200, created.text)
-            campaign = created.json()
-            campaign_id = campaign["id"]
-            self.assertEqual(campaign["status"], "draft")
-            self.assertEqual(campaign["recipients"], 1)
-            self.assertEqual(campaign["skipped"], [])
-
-            scheduled = self.client.post(
-                f"/api/email/campaigns/{campaign_id}/schedule",
-                json={
-                    "scheduled_start": "2030-01-01T09:00:00+08:00",
-                    "timezone": "Asia/Shanghai",
-                    "window_start": "09:00",
-                    "window_end": "18:00",
-                    "weekdays": [1, 2, 3, 4, 5],
-                    "interval_seconds": 60,
-                    "jitter_seconds": 30,
-                    "daily_limit": 20,
-                },
-            )
-            self.assertEqual(scheduled.status_code, 200, scheduled.text)
-            self.assertEqual(scheduled.json()["status"], "scheduled")
-
-            paused = self.client.post(f"/api/email/campaigns/{campaign_id}/pause")
-            self.assertEqual(paused.status_code, 200, paused.text)
-            self.assertEqual(paused.json()["status"], "paused")
-            account_row = next(
-                item
-                for item in self.client.get("/api/email/accounts").json()["items"]
-                if item["id"] == account_id
-            )
-            self.assertEqual(account_row["paused_campaigns"], 1)
-            bulk_resume = self.client.post(
-                f"/api/email/accounts/{account_id}/resume-paused"
-            )
-            self.assertEqual(bulk_resume.status_code, 200, bulk_resume.text)
-            self.assertEqual(bulk_resume.json()["resumed"], 0)
-            resumed = self.client.post(f"/api/email/campaigns/{campaign_id}/resume")
-            self.assertEqual(resumed.status_code, 200, resumed.text)
-            self.assertEqual(resumed.json()["status"], "scheduled")
-            retried = self.client.post(
-                f"/api/email/campaigns/{campaign_id}/retry-failed"
-            )
-            self.assertEqual(retried.status_code, 200, retried.text)
-            self.assertEqual(retried.json()["retried"], 0)
-
-            detail = self.client.get(f"/api/email/campaigns/{campaign_id}")
-            self.assertEqual(detail.status_code, 200, detail.text)
-            self.assertEqual(detail.json()["total"], 1)
-            self.assertEqual(detail.json()["recipients"][0]["status"], "pending")
-            listed = self.client.get("/api/email/campaigns").json()["items"]
-            self.assertEqual([item["id"] for item in listed], [campaign_id])
-
-            cancelled = self.client.post(
-                f"/api/email/campaigns/{campaign_id}/cancel"
-            )
-            self.assertEqual(cancelled.status_code, 200, cancelled.text)
-            self.assertEqual(cancelled.json()["status"], "cancelled")
-            self.assertEqual(
-                self.client.delete(f"/api/email/campaigns/{campaign_id}").status_code,
-                400,
-            )
-
-            atomic = self.client.post(
-                "/api/email/campaigns",
-                json={
-                    "name": "一次创建并计划",
-                    "account_id": account_id,
-                    "subject": "合作邀请 {{nickname}}",
-                    "body": "你好 {{nickname}}",
-                    "schedule": True,
-                    "scheduled_start": "2030-01-01T09:00:00+08:00",
-                    "timezone": "Asia/Shanghai",
-                    "window_start": "09:00",
-                    "window_end": "18:00",
-                    "weekdays": [1, 2, 3, 4, 5],
-                    "recipients": [
-                        {
-                            "platform": "xhs",
-                            "user_id": "u1",
-                            "email": "creator@example.com",
-                        }
-                    ],
-                },
-            )
-            self.assertEqual(atomic.status_code, 200, atomic.text)
-            self.assertEqual(atomic.json()["status"], "scheduled")
-            self.assertEqual(
-                atomic.json()["scheduled_start"], "2030-01-01T09:00:00+08:00"
-            )
-            self.assertEqual(
-                self.client.post(
-                    f"/api/email/campaigns/{atomic.json()['id']}/cancel"
-                ).status_code,
-                200,
-            )
-
-            suppression = self.client.post(
-                "/api/email/suppressions",
-                json={"email": "creator@example.com", "reason": "主动退订"},
-            )
-            self.assertEqual(suppression.status_code, 200, suppression.text)
-            suppression_id = suppression.json()["id"]
-            self.assertEqual(
-                self.client.get("/api/email/targets?platform=xhs").json()["total"],
-                0,
-            )
-            self.assertEqual(
-                self.client.delete(
-                    f"/api/email/suppressions/{suppression_id}"
-                ).status_code,
-                200,
-            )
-            self.assertEqual(
-                self.client.get("/api/email/targets?platform=xhs").json()["total"],
-                1,
-            )
-            with Database(self.settings.output_dir) as db:
-                token = db.create_email_unsubscribe_token(
-                    email="unsub@example.com",
-                    creator_platform="xhs",
-                    creator_user_id="u1",
-                    campaign_id=campaign_id,
-                    recipient_id=1,
-                )
-            anonymous = TestClient(api_server.app, base_url="http://127.0.0.1")
-            page = anonymous.get(f"/api/email/unsubscribe?token={token}")
-            self.assertEqual(page.status_code, 200, page.text)
-            self.assertIn("确认退订", page.text)
-            confirm = anonymous.post(f"/api/email/unsubscribe?token={token}")
-            self.assertEqual(confirm.status_code, 200, confirm.text)
-            self.assertIn("已退订", confirm.text)
-            with Database(self.settings.output_dir) as db:
-                self.assertIsNotNone(
-                    db._conn.execute(
-                        "SELECT 1 FROM email_suppressions "
-                        "WHERE email_normalized = 'unsub@example.com'"
-                    ).fetchone()
-                )
-                self.assertTrue(
-                    db.get_email_unsubscribe_token(token)["already_used"]
-                )
-        finally:
-            if old_key is None:
-                os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
-            else:
-                os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
-            key_tmp.cleanup()
 
     def test_email_accounts_and_creator_emails(self) -> None:
         import tempfile as _tempfile
@@ -1904,7 +1676,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(updated.json()["label"], "新名称")
 
             with _patch(
-                "codata.api_server.test_smtp",
+                "codata.http_api.routers.email_accounts.test_smtp",
                 return_value={"ok": True, "sent_test": False},
             ):
                 tested = self.client.post(
@@ -1989,7 +1761,7 @@ class ApiTests(unittest.TestCase):
             )
             member_headers = {"X-CSRF-Token": member_login.json()["csrf_token"]}
             with _patch(
-                "codata.api_server.test_smtp",
+                "codata.http_api.routers.email_accounts.test_smtp",
                 return_value={"ok": True, "sent_test": True},
             ):
                 allowed_test = self.client.post(
@@ -2045,7 +1817,7 @@ class ApiTests(unittest.TestCase):
                 os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
             key_tmp.cleanup()
 
-    def test_email_oauth_and_campaign_api_consistency(self) -> None:
+    def test_email_oauth_account(self) -> None:
         import tempfile as _tempfile
         from unittest.mock import patch as _patch
 
@@ -2076,10 +1848,10 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(account["auth_method"], "microsoft_oauth")
             self.assertNotIn("password", account)
             with _patch(
-                "codata.api_server.get_smtp_credential",
+                "codata.http_api.routers.email_accounts.get_smtp_credential",
                 return_value="oauth-access-token",
             ) as credential, _patch(
-                "codata.api_server.test_smtp",
+                "codata.http_api.routers.email_accounts.test_smtp",
                 return_value={"ok": True, "sent_test": False},
             ) as smtp:
                 tested = self.client.post(
@@ -2090,62 +1862,6 @@ class ApiTests(unittest.TestCase):
             smtp.assert_called_once()
             self.assertEqual(smtp.call_args.args[1], "oauth-access-token")
 
-            self.client.patch(
-                f"/api/rounds/{self.round_id}/creators/xhs/u1",
-                json={"status": "adopted"},
-            )
-            self.client.post(
-                "/api/creators/xhs/u1/emails",
-                json={"email": "creator@example.com", "is_primary": True},
-            )
-            campaign = self.client.post(
-                "/api/email/campaigns",
-                json={
-                    "name": "一致性检查",
-                    "account_id": account["id"],
-                    "subject": "你好 {{nickname}}",
-                    "body": "来自 {{sender_name}}",
-                    "daily_limit": 0,
-                    "recipients": [
-                        {
-                            "platform": "xhs",
-                            "user_id": "u1",
-                            "email": "creator@example.com",
-                        }
-                    ],
-                },
-            )
-            self.assertEqual(campaign.status_code, 200, campaign.text)
-            self.assertEqual(campaign.json()["daily_limit"], 0)
-            campaign_id = campaign.json()["id"]
-            cancelled = self.client.post(
-                f"/api/email/campaigns/{campaign_id}/cancel"
-            )
-            self.assertEqual(cancelled.status_code, 200, cancelled.text)
-            item = self.client.get(
-                "/api/email/outbox?platform=xhs&search=u1"
-            ).json()["items"][0]
-            self.assertEqual(item["status"], "skipped")
-            self.assertEqual(item["campaign_status"], "cancelled")
-            self.assertTrue(item["can_manage"])
-
-            with Database(self.settings.output_dir) as db:
-                db.create_user(
-                    "other-sender",
-                    hash_password("test-password-123"),
-                    role="member",
-                    can_send_email=True,
-                )
-            self.client.cookies.clear()
-            login = self.client.post(
-                "/api/auth/login",
-                json={"username": "other-sender", "password": "test-password-123"},
-            )
-            self.client.headers.update({"X-CSRF-Token": login.json()["csrf_token"]})
-            other_item = self.client.get(
-                "/api/email/outbox?platform=xhs&search=u1"
-            ).json()["items"][0]
-            self.assertFalse(other_item["can_manage"])
         finally:
             if old_key is None:
                 os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
@@ -2254,6 +1970,17 @@ class ApiTests(unittest.TestCase):
         rnote = next(item for item in xhs["providers"] if item["id"] == "rnote")
         self.assertEqual(rnote["search_cost_tokens"], 72)
         self.assertEqual(rnote["search_currency"], "USD")
+        douyin = next(item for item in settings_payload["platforms"] if item["code"] == "douyin")
+        everyinfra = next(item for item in douyin["providers"] if item["id"] == "everyinfra")
+        self.assertEqual(everyinfra["user_search_cost_tokens"], 4)
+        self.assertEqual(everyinfra["share_link_cost_tokens"], 6)
+        self.assertTrue(everyinfra["auto_eligible"])
+        tikhub = next(item for item in douyin["providers"] if item["id"] == "tikhub")
+        self.assertEqual(tikhub["user_cost_tokens"], 7)
+        self.assertEqual(tikhub["user_search_cost_tokens"], 72)
+        self.assertEqual(tikhub["share_link_cost_tokens"], 7)
+        redfox = next(item for item in douyin["providers"] if item["id"] == "redfox")
+        self.assertFalse(redfox["auto_eligible"])
 
     def test_update_rnote_token(self) -> None:
         env_path = Path(self.tmp.name) / ".env"
@@ -2264,7 +1991,7 @@ class ApiTests(unittest.TestCase):
         api_server.settings = replace(self.settings, rnote_api_key="")
         try:
             with patch.object(
-                api_server,
+                settings_router,
                 "_fetch_balance",
                 return_value={"remaining": 1000, "text": "ok"},
             ) as fetch_balance:
@@ -2370,7 +2097,7 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(os.environ.get("DATAFLOW_TOKEN"), "new-token-value")
 
             with patch.object(
-                api_server,
+                settings_router,
                 "_fetch_balance",
                 return_value={"remaining": 321, "text": "剩余 321"},
             ) as fetch_balance:
@@ -2384,7 +2111,7 @@ class ApiTests(unittest.TestCase):
             self.assertIn("verified-token", env_path.read_text(encoding="utf-8"))
 
             with patch.object(
-                api_server,
+                settings_router,
                 "_fetch_balance",
                 side_effect=RuntimeError("invalid token"),
             ):

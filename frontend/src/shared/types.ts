@@ -514,94 +514,6 @@ export interface CreatorEmail {
   updated_at: string;
 }
 
-export interface EmailTarget {
-  platform: string;
-  user_id: string;
-  nickname: string;
-  avatar: string;
-  fans: number | null;
-  profile_url: string;
-  follow_up_user_id: number | null;
-  owner_username: string;
-  email: string | null;
-  email_count: number;
-  last_creator_sent_at?: string | null;
-  last_email_sent_at?: string | null;
-  cooldown_until?: string;
-  cooldown_reason?: string;
-}
-
-export interface EmailRecipient {
-  id: number;
-  campaign_id: number;
-  creator_platform: string;
-  creator_user_id: string;
-  creator_nickname: string;
-  email: string;
-  email_normalized: string;
-  status: "pending" | "sending" | "sent" | "failed" | "skipped" | string;
-  attempts: number;
-  manual_retries: number;
-  next_attempt_at: string | null;
-  last_attempt_at: string | null;
-  claimed_at: string | null;
-  sent_at: string | null;
-  message_id: string;
-  error_code: string;
-  error_message: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface EmailCampaign {
-  id: number;
-  name: string;
-  account_id: number;
-  account_label: string;
-  account_from_email: string;
-  account_scope: string;
-  subject: string;
-  body: string;
-  status: string;
-  scheduled_start: string | null;
-  timezone: string;
-  window_start: string;
-  window_end: string;
-  weekdays: number[];
-  interval_seconds: number;
-  jitter_seconds: number;
-  daily_limit: number;
-  auto_mark_contacted: boolean;
-  recipients: number;
-  sent: number;
-  failed: number;
-  skipped_count: number;
-  created_by: number | null;
-  created_at: string;
-  updated_at: string;
-  started_at: string | null;
-  finished_at: string | null;
-  paused_reason: string;
-  skipped?: { user_id: string; reason: string }[];
-}
-
-export interface EmailCampaignDetail {
-  campaign: EmailCampaign;
-  recipients: EmailRecipient[];
-  creation_skips: {
-    id: number;
-    campaign_id: number;
-    creator_platform: string;
-    creator_user_id: string;
-    email_normalized: string;
-    reason: string;
-    created_at: string;
-  }[];
-  total: number;
-  page: number;
-  page_size: number;
-}
-
 export interface EmailOutboxItem {
   platform: string;
   user_id: string;
@@ -652,13 +564,6 @@ export interface EmailOutboxResponse {
   page: number;
   page_size: number;
   counts: Record<string, number>;
-}
-
-export interface EmailTemplate {
-  subject: string;
-  body: string;
-  updated_at: string;
-  can_manage: boolean;
 }
 
 export interface EmailTemplateInput {
@@ -802,6 +707,7 @@ export interface PlatformProviderPrice {
   label: string;
   ready: boolean;
   enabled: boolean;
+  auto_eligible?: boolean;
   search_cost_native: string;
   search_currency: string;
   search_cost_tokens: number;
@@ -810,6 +716,14 @@ export interface PlatformProviderPrice {
   user_currency: string;
   user_cost_tokens: number;
   user_cost_cny: string;
+  user_search_cost_native?: string;
+  user_search_currency?: string;
+  user_search_cost_tokens?: number;
+  user_search_cost_cny?: string;
+  share_link_cost_native?: string;
+  share_link_currency?: string;
+  share_link_cost_tokens?: number;
+  share_link_cost_cny?: string;
 }
 
 export interface PlatformSettings {

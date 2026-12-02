@@ -647,7 +647,7 @@ CREATE INDEX IF NOT EXISTS idx_email_recipients_creator_sent
 ON email_recipients (creator_platform, creator_user_id, status, sent_at);
 CREATE INDEX IF NOT EXISTS idx_email_recipients_creator_latest
 ON email_recipients (creator_platform, creator_user_id, id DESC);
-CREATE INDEX IF NOT EXISTS idx_creator_emails_primary
+CREATE INDEX IF NOT EXISTS idx_creator_emails_primary_order
 ON creator_emails (platform, user_id, is_primary DESC, id);
 
 CREATE TABLE IF NOT EXISTS email_unsubscribe_tokens (

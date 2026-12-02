@@ -127,52 +127,6 @@ class EmailAccountDbTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.db.add_creator_email("xhs", "u-email", "bad-email")
 
-    def test_target_cooldown_is_reported(self) -> None:
-        self.db.update_review(
-            self.round_id, "xhs", "u-email", status="adopted"
-        )
-        self.db.add_creator_email(
-            "xhs", "u-email", "cool@example.com", is_primary=True
-        )
-        account_id = self._account()
-        created = self.db.create_email_campaign(
-            name="冷却",
-            account_id=account_id,
-            subject="Hi",
-            body="Hi",
-            timezone="UTC",
-            window_start="00:00",
-            window_end="23:59",
-            weekdays="[1,2,3,4,5,6,7]",
-            interval_seconds=60,
-            jitter_seconds=0,
-            daily_limit=20,
-            auto_mark_contacted=False,
-            recipients=[
-                {
-                    "platform": "xhs",
-                    "user_id": "u-email",
-                    "email": "cool@example.com",
-                }
-            ],
-            created_by=1,
-        )
-        stamp = datetime.now(timezone.utc).isoformat()
-        self.db._conn.execute(
-            "UPDATE email_recipients SET status = 'sent', sent_at = ?, "
-            "sent_date = ? WHERE campaign_id = ?",
-            (stamp, datetime.now(timezone.utc).date().isoformat(), created["campaign_id"]),
-        )
-        self.db._conn.commit()
-        self.db.sync_email_creator_state("xhs", "u-email")
-        result = self.db.email_targets(
-            platform="xhs", cooldown_days=30, creator_cooldown_days=90
-        )
-        self.assertEqual(result["total"], 1)
-        item = result["items"][0]
-        self.assertTrue(item["cooldown_until"])
-        self.assertEqual(item["cooldown_reason"], "creator")
-        self.assertEqual(item["last_email_sent_at"], stamp)
 
     def test_outbox_includes_not_adopted_with_reason(self) -> None:
         self.db.add_creator_email(

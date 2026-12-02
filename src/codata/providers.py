@@ -38,13 +38,21 @@ class Provider:
     supports_share_link = False
     supports_share_text_profile = False
     supports_profile_by_id = False
+    supports_link_extraction = False
     search_page_size = 20
     search_path = ""
     user_path = ""
+    user_search_path = ""
+    share_link_path = ""
     search_cost_tokens = 0
     user_cost_tokens = 0
+    user_search_cost_tokens = 0
+    share_link_cost_tokens = 0
     search_price: Price | None = None
     user_price: Price | None = None
+    user_search_price: Price | None = None
+    share_link_price: Price | None = None
+    share_link_path_configured = False
 
     def search(self, keyword: str, page: int, state: dict[str, str]) -> SearchResponse:
         raise NotImplementedError
@@ -61,6 +69,9 @@ class Provider:
         return self.user(user_id)
 
     def resolve_share_link(self, url: str) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def resolve_links(self, text: str) -> list[dict[str, Any]]:
         raise NotImplementedError
 
     def balance(self) -> BalanceResponse:
@@ -90,12 +101,23 @@ class DataFlowProvider(Provider):
         self.platform = platform
         self.search_path = option.search.path
         self.user_path = option.user.path
+        self.user_search_path = option.user_search.path
+        self.share_link_path = option.share_link.path
+        self.share_link_path_configured = bool(option.share_link_configured)
         self.search_price = option.search.price
         self.user_price = option.user.price
+        self.user_search_price = option.user_search.price
+        self.share_link_price = option.share_link.price
         self.search_cost_tokens = option.search.price.tokens(
             Decimal(str(settings.usd_cny)), Decimal(str(settings.token_cny))
         )
         self.user_cost_tokens = option.user.price.tokens(
+            Decimal(str(settings.usd_cny)), Decimal(str(settings.token_cny))
+        )
+        self.user_search_cost_tokens = option.user_search.price.tokens(
+            Decimal(str(settings.usd_cny)), Decimal(str(settings.token_cny))
+        )
+        self.share_link_cost_tokens = option.share_link.price.tokens(
             Decimal(str(settings.usd_cny)), Decimal(str(settings.token_cny))
         )
         self.client = DataFlowClient(settings, self.provider)
@@ -193,12 +215,23 @@ class RnoteProvider(Provider):
         self.platform = platform
         self.search_path = option.search.path
         self.user_path = option.user.path
+        self.user_search_path = option.user_search.path
+        self.share_link_path = option.share_link.path
+        self.share_link_path_configured = bool(option.share_link_configured)
         self.search_price = option.search.price
         self.user_price = option.user.price
+        self.user_search_price = option.user_search.price
+        self.share_link_price = option.share_link.price
         self.search_cost_tokens = option.search.price.tokens(
             Decimal(str(settings.usd_cny)), Decimal(str(settings.token_cny))
         )
         self.user_cost_tokens = option.user.price.tokens(
+            Decimal(str(settings.usd_cny)), Decimal(str(settings.token_cny))
+        )
+        self.user_search_cost_tokens = option.user_search.price.tokens(
+            Decimal(str(settings.usd_cny)), Decimal(str(settings.token_cny))
+        )
+        self.share_link_cost_tokens = option.share_link.price.tokens(
             Decimal(str(settings.usd_cny)), Decimal(str(settings.token_cny))
         )
         self.client = RnoteClient(settings, self.provider)

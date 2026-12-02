@@ -179,11 +179,21 @@ export function LeadSheet({
   const providerOptions = (platformConfig?.providers ?? []).filter(
     (item) => item.enabled,
   );
+  const needsHandleResolution =
+    (platform === "xhs" || platform === "douyin") &&
+    !accountId.trim() &&
+    !profileUrl.trim() &&
+    Boolean(platformHandle.trim());
+  const providerTotal = (item: (typeof providerOptions)[number]) =>
+    item.user_cost_tokens +
+    (needsHandleResolution
+      ? (item.user_search_cost_tokens ?? item.search_cost_tokens ?? 0)
+      : 0);
   const automaticProvider = providerOptions
-    .filter((item) => item.ready)
+    .filter((item) => item.ready && item.auto_eligible !== false)
     .reduce<(typeof providerOptions)[number] | undefined>((best, item) => {
       if (!best) return item;
-      return item.user_cost_tokens < best.user_cost_tokens ? item : best;
+      return providerTotal(item) < providerTotal(best) ? item : best;
     }, undefined);
   const effectiveProviderId =
     provider === "auto" ? automaticProvider?.id : provider;
@@ -192,18 +202,17 @@ export function LeadSheet({
   );
   const providerReady = Boolean(selectedProvider?.ready);
   const providerCostTokens = selectedProvider?.user_cost_tokens ?? 0;
-  const needsHandleResolution =
-    (platform === "xhs" || platform === "douyin") &&
-    !accountId.trim() &&
-    !profileUrl.trim() &&
-    Boolean(platformHandle.trim());
+  const handleSearchCostTokens =
+    selectedProvider?.user_search_cost_tokens ?? selectedProvider?.search_cost_tokens ?? 0;
+  const handleSearchCostCny =
+    selectedProvider?.user_search_cost_cny ?? selectedProvider?.search_cost_cny ?? "0";
   const providerTotalCostTokens =
     providerCostTokens +
-    (needsHandleResolution ? (selectedProvider?.search_cost_tokens ?? 0) : 0);
+    (needsHandleResolution ? handleSearchCostTokens : 0);
   const providerCostCny = selectedProvider
     ? (
         Number(selectedProvider.user_cost_cny) +
-        (needsHandleResolution ? Number(selectedProvider.search_cost_cny) : 0)
+        (needsHandleResolution ? Number(handleSearchCostCny) : 0)
       ).toFixed(2)
     : "—";
   const needsUserId =
@@ -684,9 +693,9 @@ export function LeadSheet({
                       ) : null}
                       {needsHandleResolution ? (
                         <p className="text-xs text-amber-600">
-                          当前只有小红书号：校验会先按昵称搜索解析用户 ID，额外产生一次搜索费用（约{" "}
-                          {selectedProvider?.search_cost_tokens ?? 0} token）。如果已有主页 URL
-                          或 24 位用户 ID，直接填写可跳过搜索。
+                          当前只有平台账号：校验会先搜索解析用户 ID，额外产生一次搜索费用（约{" "}
+                          {handleSearchCostTokens} token）。如果已有主页 URL 或平台用户 ID，
+                          直接填写可跳过搜索。
                         </p>
                       ) : null}
                       {needsUserId ? (

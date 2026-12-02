@@ -63,6 +63,44 @@ class PipelineTests(unittest.TestCase):
             categories={"咖啡": "咖啡"},
         )
 
+    def test_remap_note_authors_moves_creator_rounds(self) -> None:
+        round_id = self.db.create_round(["骑行"], platform="douyin")
+        self.db.upsert_creator_basic(
+            {"platform": "douyin", "user_id": "123456789", "nickname": "旧达人"}
+        )
+        self.db.upsert_note(
+            {
+                "platform": "douyin",
+                "note_id": "n-remap",
+                "author_id": "123456789",
+                "title": "骑行",
+                "desc": "骑行",
+            }
+        )
+        self.db.add_note_hit(round_id, "douyin", "n-remap", "骑行", 1, 1)
+        self.db.refresh_creator_rounds(round_id)
+        old_rows = self.db._conn.execute(
+            "SELECT user_id FROM creator_rounds WHERE round_id = ?", (round_id,)
+        ).fetchall()
+        self.assertEqual([row["user_id"] for row in old_rows], ["123456789"])
+
+        updated = self.db.remap_note_authors(
+            "douyin", "123456789", "MS4wLjABAAAAremapped-secuid"
+        )
+        self.assertEqual(updated, 1)
+        note = self.db._conn.execute(
+            "SELECT author_id FROM notes WHERE note_id = 'n-remap'"
+        ).fetchone()
+        self.assertEqual(note["author_id"], "MS4wLjABAAAAremapped-secuid")
+        rows = self.db._conn.execute(
+            "SELECT user_id FROM creator_rounds WHERE round_id = ?", (round_id,)
+        ).fetchall()
+        self.assertEqual([row["user_id"] for row in rows], ["MS4wLjABAAAAremapped-secuid"])
+        stub = self.db._conn.execute(
+            "SELECT 1 FROM creators WHERE platform = 'douyin' AND user_id = '123456789'"
+        ).fetchone()
+        self.assertIsNone(stub)
+
     def test_run_round_limits_enrichment(self) -> None:
         api = FakeAPI()
         round_id = self._round(1)

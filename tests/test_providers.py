@@ -28,12 +28,44 @@ from codata.platforms import (
     validate_provider_host,
 )
 from codata.pipeline import Pipeline
+from codata.provider_audit import provider_call_cost
 from codata.providers import BalanceResponse, RnoteProvider, SearchResponse, build_provider
 from codata.providers_multi import EveryInfraProvider, _has_more
 from helpers import search_item, user_payload
 
 
 class ProviderTests(unittest.TestCase):
+    def test_all_enabled_providers_build_with_configured_endpoints(self) -> None:
+        settings = Settings(
+            host="https://dataflowserver.org",
+            token="dataflow-key",
+            rnote_host="https://rnote.dev",
+            rnote_api_key="rnote-key",
+            output_dir=Path("data"),
+        )
+        env = {
+            "EVERYINFRA_API_KEY": "every-key",
+            "TIKHUB_API_KEY": "tikhub-key",
+            "JUSTONEAPI_TOKEN": "just-key",
+            "SOCIALDATAX_API_KEY": "social-key",
+            "REDFOX_API_KEY": "redfox-key",
+        }
+        with patch.dict(os.environ, env):
+            registry = load_registry(settings)
+            for platform in registry.platforms.values():
+                if not platform.enabled:
+                    continue
+                for option in platform.providers.values():
+                    if not option.enabled:
+                        continue
+                    provider = build_provider(settings, option, platform.code)
+                    try:
+                        self.assertEqual(provider.provider_id, option.provider.id)
+                        self.assertTrue(provider.search_path)
+                        self.assertTrue(provider.user_path)
+                    finally:
+                        provider.close()
+
     def test_registry_prices_and_cheapest(self) -> None:
         settings = Settings(
             host="https://dataflowserver.org",
@@ -308,6 +340,92 @@ class ProviderTests(unittest.TestCase):
                 self.assertEqual(db.get_round(round_id)["provider"], "auto")
                 self.assertEqual(summary["cost_tokens"], 90)
 
+    def test_pipeline_uses_user_by_id_for_numeric_douyin_uid(self) -> None:
+        class FakeDouyinProvider:
+            provider_id = "fake"
+            label = "Fake"
+            supports_balance = False
+            supports_profile_by_id = True
+            search_path = "/search"
+            user_path = "/user"
+            user_search_path = "/user/search"
+            share_link_path = "/links/resolve"
+            search_price = Price(1, "token")
+            user_price = Price(1, "token")
+            search_cost_tokens = 1
+            user_cost_tokens = 1
+            search_page_size = 10
+
+            def __init__(self) -> None:
+                self.client = SimpleNamespace(last_attempts=1, last_cost=0)
+                self.user_calls: list[str] = []
+                self.user_by_id_calls: list[str] = []
+
+            def search(self, keyword: str, page: int, state: dict[str, str]):
+                item = {
+                    "id": "7001",
+                    "text": "城市骑行",
+                    "author_uid": "123456789",
+                    "author_name": "骑行达人",
+                    "like_count": 10,
+                    "platform": "douyin",
+                }
+                self.client.last_attempts = 1
+                self.client.last_cost = self.search_cost_tokens
+                return SearchResponse(
+                    payload={"data": [item]}, items=[item], state={}, has_more=False
+                )
+
+            def user(self, user_id: str, profile_url: str = ""):
+                self.user_calls.append(user_id)
+                raise AssertionError("numeric Douyin uid must use user_by_id")
+
+            def user_by_id(self, user_id: str):
+                self.user_by_id_calls.append(user_id)
+                self.client.last_attempts = 1
+                self.client.last_cost = self.user_cost_tokens
+                return {
+                    "data": {
+                        "sec_uid": "MS4wLjABAAAAresolved-secuid",
+                        "unique_id": "dy12345",
+                        "nickname": "骑行达人",
+                        "follower_count": 48341,
+                        "aweme_count": 210,
+                    }
+                }
+
+            def normalize_search(self, item):
+                return normalize_search_item_platform(item, "douyin")
+
+            def normalize_user(self, payload, user_id: str):
+                return normalize_user_platform("douyin", payload, user_id)
+
+            def close(self) -> None:
+                return None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with Database(Path(tmp)) as db:
+                round_id = db.create_round(
+                    ["骑行"], platform="douyin", provider="auto"
+                )
+                provider = FakeDouyinProvider()
+                pipeline = Pipeline(
+                    Settings(host="", token="", output_dir=Path(tmp)), db
+                )
+                pipeline._provider_candidates = lambda platform, requested: [provider]
+                summary = pipeline.run_round(round_id)
+                self.assertEqual(provider.user_by_id_calls, ["123456789"])
+                self.assertEqual(provider.user_calls, [])
+                rows = db.creator_table(round_id)
+                self.assertEqual(len(rows), 1)
+                self.assertEqual(rows[0]["user_id"], "MS4wLjABAAAAresolved-secuid")
+                self.assertEqual(rows[0]["fans"], 48341)
+                notes = db._conn.execute(
+                    "SELECT author_id FROM notes WHERE note_id = '7001'"
+                ).fetchone()
+                self.assertEqual(notes["author_id"], "MS4wLjABAAAAresolved-secuid")
+                self.assertEqual(summary["enriched"], 1)
+
     def test_rnote_client_uses_api_key(self) -> None:
         settings = Settings(
             host="",
@@ -434,6 +552,85 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(card["nickname"], "抖音达人")
             self.assertEqual(seen[0]["platform"], "douyin")
             self.assertEqual(seen[0]["action"], "creator_search")
+        finally:
+            provider.close()
+
+    def test_douyin_endpoint_prices_include_user_search_and_short_links(self) -> None:
+        settings = Settings(host="", token="", output_dir=Path("data"))
+        with patch.dict(
+            os.environ,
+            {
+                "EVERYINFRA_API_KEY": "",
+                "TIKHUB_API_KEY": "",
+                "JUSTONEAPI_TOKEN": "",
+                "SOCIALDATAX_API_KEY": "",
+                "REDFOX_API_KEY": "",
+            },
+        ):
+            registry = load_registry(settings)
+        every = registry.platforms["douyin"].providers["everyinfra"]
+        self.assertEqual(str(every.user_search.price.amount), "0.000556")
+        self.assertEqual(str(every.share_link.price.amount), "0.000792")
+        tik = registry.platforms["douyin"].providers["tikhub"]
+        self.assertEqual(str(tik.user.price.amount), "0.001")
+        self.assertEqual(str(tik.user_search.price.amount), "0.01")
+        self.assertEqual(str(tik.share_link.price.amount), "0.001")
+
+    def test_everyinfra_user_search_uses_creator_search_cost(self) -> None:
+        settings = Settings(host="", token="", output_dir=Path("data"))
+        with patch.dict(os.environ, {"EVERYINFRA_API_KEY": "every-key"}):
+            registry = load_registry(settings)
+            option = registry.platforms["douyin"].providers["everyinfra"]
+            provider = EveryInfraProvider(settings, option, "douyin")
+        self.assertEqual(provider.user_search_cost_tokens, 4)
+        self.assertEqual(provider.search_cost_tokens, 60)
+        self.assertEqual(provider.share_link_cost_tokens, 6)
+        provider.client.last_attempts = 1
+        provider.client.last_cost = 0
+        cost = provider_call_cost(provider, "search_users")
+        self.assertEqual(cost["tokens"], 4)
+        self.assertEqual(cost["currency"], "USD")
+        provider.close()
+
+    def test_everyinfra_resolve_links(self) -> None:
+        settings = Settings(host="", token="", output_dir=Path("data"))
+        with patch.dict(os.environ, {"EVERYINFRA_API_KEY": "every-key"}):
+            registry = load_registry(settings)
+            option = registry.platforms["douyin"].providers["everyinfra"]
+            provider = EveryInfraProvider(settings, option, "douyin")
+        seen: list[dict] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(__import__("json").loads(request.content or b"{}"))
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "resource_type": "user",
+                            "resource_id": "MS4wLjABAAAAlink-secuid",
+                            "url": "https://www.douyin.com/user/MS4wLjABAAAAlink-secuid",
+                            "needs_expansion": False,
+                        }
+                    ]
+                },
+            )
+
+        provider.client._client.close()
+        provider.client._client = httpx.Client(
+            base_url="https://api.everyinfra.com",
+            transport=httpx.MockTransport(handler),
+        )
+        try:
+            rows = provider.resolve_links(
+                "https://www.douyin.com/user/MS4wLjABAAAAlink-secuid"
+            )
+            self.assertEqual(rows[0]["resource_id"], "MS4wLjABAAAAlink-secuid")
+            self.assertEqual(seen[0]["platform"], "douyin")
+            self.assertEqual(seen[0]["action"], "resolve_links")
+            self.assertEqual(
+                provider.client.last_cost, provider.share_link_cost_tokens
+            )
         finally:
             provider.close()
 

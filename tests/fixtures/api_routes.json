@@ -1,0 +1,699 @@
+[
+  {
+    "path": "/api/auth/change-password",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/auth/login",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/auth/logout",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/auth/me",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/balance",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/cooperation-attachments/{attachment_id}",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/cooperation-attachments/{attachment_id}",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}",
+    "methods": [
+      "PATCH"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}/attachments",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}/complete",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}/correct",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}/export",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}/notes",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}/status",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/cooperation-cases/{case_id}/works",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/cooperation-works/{work_id}",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/cooperation-works/{work_id}",
+    "methods": [
+      "PATCH"
+    ]
+  },
+  {
+    "path": "/api/counts",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/creators",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/creators/cooperation/batch",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/creators/export",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/creators/facets",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/creators/owners",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/creators/{platform}/{user_id}/cooperation",
+    "methods": [
+      "PATCH"
+    ]
+  },
+  {
+    "path": "/api/creators/{platform}/{user_id}/emails",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/creators/{platform}/{user_id}/emails",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/dashboard",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/dashboard/activity",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/dashboard/queue",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/email/accounts",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/email/accounts",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/accounts/{account_id}",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/email/accounts/{account_id}",
+    "methods": [
+      "PATCH"
+    ]
+  },
+  {
+    "path": "/api/email/accounts/{account_id}/resume-paused",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/accounts/{account_id}/test",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/creator-emails/{email_id}",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/email/creator-emails/{email_id}/primary",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/outbox",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/email/outbox/send",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/outbox/{recipient_id}/cancel",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/outbox/{recipient_id}/resolve",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/outbox/{recipient_id}/retry",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/signature",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/email/signature",
+    "methods": [
+      "PUT"
+    ]
+  },
+  {
+    "path": "/api/email/signature/logo",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/email/signature/logo",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/email/signature/logo",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/signature/preview",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/suppressions",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/email/suppressions",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/suppressions/{suppression_id}",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/email/template/preview",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/templates",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/email/templates",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/templates/{template_id}",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/email/templates/{template_id}",
+    "methods": [
+      "PUT"
+    ]
+  },
+  {
+    "path": "/api/email/templates/{template_id}/default",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/unsubscribe",
+    "methods": [
+      "GET",
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/worker-status",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/health",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/jobs/active",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/jobs/latest",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/jobs/{job_id}/cancel",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/keywords",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/keywords",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/keywords/{keyword_id}",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/keywords/{keyword_id}",
+    "methods": [
+      "PATCH"
+    ]
+  },
+  {
+    "path": "/api/leads",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/leads",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/leads/bulk",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/leads/export",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/leads/facets",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/leads/identity-health",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/leads/owners",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/leads/{lead_id}",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/leads/{lead_id}",
+    "methods": [
+      "PATCH"
+    ]
+  },
+  {
+    "path": "/api/leads/{lead_id}/assign",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/leads/{lead_id}/convert",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/leads/{lead_id}/match",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/leads/{lead_id}/verify",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/meta",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}",
+    "methods": [
+      "DELETE"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/archive",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/calls",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/creators",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/creators/batch",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/creators/claim",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/creators/{platform}/{user_id}",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/creators/{platform}/{user_id}",
+    "methods": [
+      "PATCH"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/creators/{platform}/{user_id}/assign",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/creators/{platform}/{user_id}/claim",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/creators/{platform}/{user_id}/release",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/export",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/facets",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/impact",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/job",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/jobs",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/log",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/restore",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/rounds/{round_id}/run",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/settings",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/settings/dataflow-token",
+    "methods": [
+      "PUT"
+    ]
+  },
+  {
+    "path": "/api/settings/providers/{provider_id}/token",
+    "methods": [
+      "PUT"
+    ]
+  },
+  {
+    "path": "/api/settings/rnote-token",
+    "methods": [
+      "PUT"
+    ]
+  },
+  {
+    "path": "/api/users",
+    "methods": [
+      "GET"
+    ]
+  },
+  {
+    "path": "/api/users",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/users/{user_id}",
+    "methods": [
+      "PATCH"
+    ]
+  },
+  {
+    "path": "/api/users/{user_id}/reset-password",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/users/{user_id}/revoke-sessions",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/{full_path:path}",
+    "methods": [
+      "GET"
+    ]
+  }
+]

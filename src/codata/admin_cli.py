@@ -78,7 +78,7 @@ def _refresh_creators(
             [
                 option
                 for option in registry.options(platform)
-                if option.enabled and option.ready
+                if option.enabled and option.ready and option.auto_eligible
             ],
             key=lambda option: (
                 option.user.price.tokens(registry.usd_cny, registry.token_cny),

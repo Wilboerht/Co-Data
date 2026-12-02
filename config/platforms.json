@@ -165,6 +165,11 @@
             "path": "/api/v1/social",
             "cost": "0.00556",
             "currency": "USD"
+          },
+          "user_search": {
+            "path": "/api/v1/social",
+            "cost": "0.00556",
+            "currency": "USD"
           }
         },
         "tikhub": {
@@ -176,6 +181,11 @@
           },
           "user": {
             "path": "/api/v1/xiaohongshu/app_v2/get_user_info",
+            "cost": "0.01",
+            "currency": "USD"
+          },
+          "user_search": {
+            "path": "/api/v1/xiaohongshu/app_v2/search_users",
             "cost": "0.01",
             "currency": "USD"
           }
@@ -192,6 +202,11 @@
             "path": "/api/xiaohongshu/get-user/v3",
             "cost": "0.01",
             "currency": "USD"
+          },
+          "user_search": {
+            "path": "/api/xiaohongshu/search-user/v2",
+            "cost": "0.01",
+            "currency": "USD"
           }
         },
         "socialdatax": {
@@ -204,6 +219,11 @@
           },
           "user": {
             "path": "/socialdatax/api/v1/xhs/user/info",
+            "cost": "0.1",
+            "currency": "CNY"
+          },
+          "user_search": {
+            "path": "/socialdatax/api/v1/xhs/user/search",
             "cost": "0.1",
             "currency": "CNY"
           }
@@ -240,6 +260,16 @@
             "path": "/api/v1/social",
             "cost": "0.000556",
             "currency": "USD"
+          },
+          "user_search": {
+            "path": "/api/v1/social",
+            "cost": "0.000556",
+            "currency": "USD"
+          },
+          "share_link": {
+            "path": "/api/v1/social",
+            "cost": "0.000792",
+            "currency": "USD"
           }
         },
         "tikhub": {
@@ -251,7 +281,17 @@
           },
           "user": {
             "path": "/api/v1/douyin/app/v3/handler_user_profile",
+            "cost": "0.001",
+            "currency": "USD"
+          },
+          "user_search": {
+            "path": "/api/v1/douyin/search/fetch_user_search",
             "cost": "0.01",
+            "currency": "USD"
+          },
+          "share_link": {
+            "path": "/api/v1/douyin/web/get_sec_user_id",
+            "cost": "0.001",
             "currency": "USD"
           }
         },
@@ -265,6 +305,16 @@
           },
           "user": {
             "path": "/api/douyin/get-user-detail/v3",
+            "cost": "0.01",
+            "currency": "USD"
+          },
+          "user_search": {
+            "path": "/api/douyin/search-user/v2",
+            "cost": "0.01",
+            "currency": "USD"
+          },
+          "share_link": {
+            "path": "/api/douyin/share-url-transfer/v1",
             "cost": "0.01",
             "currency": "USD"
           }
@@ -281,6 +331,11 @@
             "path": "/socialdatax/api/v1/douyin/user/info",
             "cost": "0.1",
             "currency": "CNY"
+          },
+          "user_search": {
+            "path": "/socialdatax/api/v1/douyin/user/search",
+            "cost": "0.1",
+            "currency": "CNY"
           }
         },
         "redfox": {
@@ -293,6 +348,11 @@
           },
           "user": {
             "path": "/story/api/dyData/queryUser",
+            "cost": "0.04",
+            "currency": "CNY"
+          },
+          "user_search": {
+            "path": "/story/api/dyData/searchUser",
             "cost": "0.04",
             "currency": "CNY"
           }
