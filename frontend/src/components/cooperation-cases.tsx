@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Download, ExternalLink, FileUp, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
+import { Download, ExternalLink, FileUp, Info, LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { api, downloadFile } from "@/shared/api";
 import { useAuth } from "@/shared/auth-context";
@@ -13,6 +13,7 @@ import type {
   CooperationSummary,
   CooperationWork,
 } from "@/shared/types";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { cn } from "cn";
 import {
@@ -44,6 +45,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CooperationStatusBadge } from "@/components/cooperation-status-badge";
 
 const ATTACHMENT_CATEGORIES = [
@@ -179,16 +181,31 @@ export function CooperationRecords({
 
   const latest = cases[0];
   const nextSeq = (latest?.seq ?? 0) + 1;
+  const cooperationCount = summary.cooperation_count || cases.length;
   const detail = detailQuery.data;
 
   return (
     <section className={cn("space-y-3 border-y py-4", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <h3 className="text-sm font-semibold">合作记录</h3>
-          <span className="text-xs text-muted-foreground">
-            累计 {summary.cooperation_count} 次
-          </span>
+          <Badge variant={cooperationCount > 0 ? "outline" : "secondary"} className="font-normal">
+            {cooperationCount > 0 ? `累计 ${cooperationCount} 次` : "暂无合作"}
+          </Badge>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                aria-label="查看合作记录说明"
+                className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <Info className="size-3" aria-hidden="true" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" className="max-w-xs">
+              合作状态跨轮次；每次合作独立记录，同一达人最多一个进行中。
+            </TooltipContent>
+          </Tooltip>
           {cases.length === 0 && summary.cooperation_status ? (
             <CooperationStatusBadge
               status={summary.cooperation_status}
@@ -200,41 +217,48 @@ export function CooperationRecords({
             />
           ) : null}
         </div>
-        {!activeCase ? (
+        {cases.length > 0 && !activeCase ? (
           <Button
             size="sm"
             variant="outline"
             onClick={() => createMutation.mutate()}
-            disabled={
-              createMutation.isPending ||
-              (cases.length === 0 && creatorStatus !== "adopted")
-            }
-            title={
-              cases.length === 0 && creatorStatus !== "adopted"
-                ? "达人被采用后才能开始合作"
-                : undefined
-            }
+            disabled={createMutation.isPending}
           >
             {createMutation.isPending ? (
               <LoaderCircle className="animate-spin" />
             ) : (
               <Plus />
             )}
-            {cases.length === 0 ? "开始合作" : `开启第 ${nextSeq} 次合作`}
+            开启第 {nextSeq} 次合作
           </Button>
         ) : null}
       </div>
 
-      <p className="text-xs text-muted-foreground">
-        合作状态跨轮次；每次合作独立记录，同一达人最多一个进行中。
-      </p>
-
       {cases.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {creatorStatus === "adopted"
-            ? "还没有合作记录，点击“开始合作”进入首次跟进。"
-            : "达人被采用后才能开始合作。"}
-        </p>
+        <div className="flex flex-col items-start gap-3 rounded-md border border-dashed bg-muted/20 p-4">
+          <div className="space-y-1">
+            <p className="text-sm font-medium">还没有合作记录</p>
+            <p className="text-xs text-muted-foreground">
+              {creatorStatus === "adopted"
+                ? "开始合作后会以“未联系”进入跟进。"
+                : "采用达人后可开始第一次合作。"}
+            </p>
+          </div>
+          {creatorStatus === "adopted" ? (
+            <Button
+              size="sm"
+              onClick={() => createMutation.mutate()}
+              disabled={createMutation.isPending}
+            >
+              {createMutation.isPending ? (
+                <LoaderCircle className="animate-spin" />
+              ) : (
+                <Plus />
+              )}
+              开始合作
+            </Button>
+          ) : null}
+        </div>
       ) : (
         <>
           {cases.length > 1 ? (

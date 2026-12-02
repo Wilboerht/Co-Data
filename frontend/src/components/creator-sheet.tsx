@@ -163,7 +163,9 @@ export function CreatorSheet({
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>放弃未保存的修改？</AlertDialogTitle>
-              <AlertDialogDescription>采用状态、合作状态、匹配方向、人工标签或备注尚未保存。</AlertDialogDescription>
+              <AlertDialogDescription>
+              人工标注仍在自动保存或保存失败，关闭后未完成的修改会丢失。
+            </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogCancel>继续编辑</AlertDialogCancel>
@@ -190,8 +192,8 @@ export function CreatorSheet({
               </AlertDialogTitle>
               <AlertDialogDescription>
                 {canCollect
-                  ? "当前轮次有未保存的标注。继续编辑可返回原轮次，切换后这些修改不会保留。"
-                  : "当前资料有未保存的标注。继续编辑可返回原资料，切换后这些修改不会保留。"}
+                  ? "当前轮次的标注尚未保存完成。继续编辑可返回原轮次，切换后这些修改不会保留。"
+                  : "当前资料的标注尚未保存完成。继续编辑可返回原资料，切换后这些修改不会保留。"}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
@@ -336,19 +338,32 @@ function CreatorDetailForm({
       return api.updateCreator(roundId, detail.platform, detail.user_id, payload);
     },
     onSuccess: async (updated) => {
-      setStatus(updated.status || "pending");
-      setDirection(updated.match_direction || "");
-      setTags(updated.tags_manual || "");
-      setRemark(updated.remark || "");
       await onSaved(updated);
-      toast.success("已保存标注");
+      toast.success("已自动保存", { id: "creator-autosave" });
     },
     onError: async (error) => {
-      toast.error(error instanceof Error ? error.message : "保存失败");
+      toast.error(error instanceof Error ? error.message : "自动保存失败", {
+        id: "creator-autosave",
+      });
       await queryClient.invalidateQueries({ queryKey: ["creator", roundId, detail.platform, detail.user_id] });
       await queryClient.invalidateQueries({ queryKey: ["creators"] });
     },
   });
+
+  useEffect(() => {
+    if (!reviewDirty || mutation.isPending || mutation.isError) return;
+    const timer = window.setTimeout(() => mutation.mutate(), 500);
+    return () => window.clearTimeout(timer);
+  }, [
+    reviewDirty,
+    status,
+    direction,
+    tags,
+    remark,
+    mutation.isPending,
+    mutation.isError,
+    mutation.mutate,
+  ]);
 
   const claimMutation = useMutation({
     mutationFn: (action: "claim" | "release") =>
@@ -825,7 +840,7 @@ function CreatorDetailForm({
         ) : null}
 
         <section className="space-y-3 rounded-lg border bg-popover p-4 shadow-sm">
-          <div className="flex items-center gap-1">
+          <div className="flex flex-wrap items-center gap-1">
             <h3 className="text-sm font-semibold">人工标注</h3>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -841,6 +856,7 @@ function CreatorDetailForm({
                 采用状态按轮次记录；采用后自动进入合作跟进（未联系）。合作状态跨轮次，不随轮次重置；跟进人只表示责任归属。
               </TooltipContent>
             </Tooltip>
+            <span className="text-[11px] text-muted-foreground">修改后自动保存</span>
           </div>
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="space-y-2">
@@ -904,37 +920,19 @@ function CreatorDetailForm({
               />
             </div>
           </div>
-          {dirty || mutation.isPending || mutation.isError ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
-              <p
-                className={cn(
-                  "min-w-0 flex-1 text-xs",
-                  mutation.isError ? "text-destructive" : "text-amber-600",
-                )}
-              >
-                {mutation.isError
-                  ? mutation.error instanceof Error
-                    ? mutation.error.message
-                    : "保存失败"
-                  : mutation.isPending
-                    ? "正在保存…"
-                    : "有未保存的修改"}
-              </p>
-              <Button
-                className="shrink-0"
-                onClick={() => mutation.mutate()}
-                disabled={!dirty || mutation.isPending}
-              >
-                {mutation.isPending ? (
-                  <>
-                    <LoaderCircle className="animate-spin" />
-                    保存中…
-                  </>
-                ) : (
-                  "保存标注"
-                )}
-              </Button>
-            </div>
+          {mutation.isPending || mutation.isError ? (
+            <p
+              className={cn(
+                "border-t pt-3 text-xs",
+                mutation.isError ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              {mutation.isError
+                ? mutation.error instanceof Error
+                  ? mutation.error.message
+                  : "自动保存失败"
+                : "保存中…"}
+            </p>
           ) : null}
         </section>
 

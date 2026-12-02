@@ -82,6 +82,10 @@ describe("CreatorSheet", () => {
   it("asks before discarding unsaved edits", async () => {
     vi.mocked(api.getCreator).mockResolvedValue(detail);
     vi.mocked(api.getCreatorOwners).mockResolvedValue([]);
+    vi.mocked(api.updateCreator).mockReset();
+    vi.mocked(api.updateCreator).mockReturnValue(
+      new Promise<CreatorDetail>(() => {}),
+    );
     const onClose = vi.fn();
     const user = userEvent.setup();
     const queryClient = new QueryClient({
@@ -110,9 +114,8 @@ describe("CreatorSheet", () => {
     );
 
     const input = await screen.findByLabelText("人工标签");
-    expect(screen.queryByRole("button", { name: "保存标注" })).not.toBeInTheDocument();
     await user.type(input, "咖啡");
-    expect(screen.getByRole("button", { name: "保存标注" })).toBeEnabled();
+    await waitFor(() => expect(api.updateCreator).toHaveBeenCalled());
     await user.click(screen.getByRole("button", { name: "关闭" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
 
@@ -180,11 +183,11 @@ describe("CreatorSheet", () => {
 
     await user.click(await screen.findByLabelText("采用状态"));
     await user.click(await screen.findByRole("option", { name: "已采用" }));
-    await user.click(screen.getByRole("button", { name: "保存标注" }));
 
-    await waitFor(() =>
-      expect(screen.queryByRole("button", { name: "保存标注" })).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(api.updateCreator).toHaveBeenCalled());
+    expect(vi.mocked(api.updateCreator).mock.calls[0][3]).toMatchObject({
+      status: "adopted",
+    });
     expect((await screen.findAllByText("未联系")).length).toBeGreaterThan(0);
   });
   it("does not resubmit adoption after assigning an owner and editing tags", async () => {
@@ -253,8 +256,9 @@ describe("CreatorSheet", () => {
     );
 
     await user.type(screen.getByLabelText("人工标签"), "咖啡");
-    await user.click(screen.getByRole("button", { name: "保存标注" }));
-    await waitFor(() => expect(api.updateCreator).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(api.updateCreator).toHaveBeenCalledTimes(1), {
+      timeout: 2000,
+    });
 
     const payload = vi.mocked(api.updateCreator).mock.calls[0][3];
     expect(payload).toEqual({
