@@ -150,7 +150,9 @@ class RoundsMixin:
     ) -> list[dict[str, Any]]:
         limit_sql = " LIMIT ?" if limit is not None else ""
         params: list[Any] = [int(limit)] if limit is not None else []
-        where = "" if include_archived else "WHERE r.archived_at IS NULL"
+        where = f"WHERE {platform_scope('r.platform')}"
+        if not include_archived:
+            where += " AND r.archived_at IS NULL"
         rows = self._conn.execute(
             f"""
             SELECT r.*,
@@ -159,7 +161,8 @@ class RoundsMixin:
                        FROM round_keywords rk JOIN keywords k ON k.id = rk.keyword_id
                        WHERE rk.round_id = r.id
                    ), '') AS keywords,
-                   (SELECT COUNT(*) FROM creator_rounds cr WHERE cr.round_id = r.id) AS creators
+                   (SELECT COUNT(*) FROM creator_rounds cr
+                    WHERE cr.round_id = r.id AND {platform_scope('cr.platform')}) AS creators
             FROM rounds r
             {where}
             ORDER BY r.id DESC{limit_sql}
@@ -530,8 +533,12 @@ class RoundsMixin:
         return dict(row)
 
     def round_metrics(self, round_id: int | None) -> dict[str, int]:
-        where = "" if round_id is None else "WHERE cr.round_id = ?"
-        params = () if round_id is None else (round_id,)
+        conditions = [platform_scope("cr.platform")]
+        params: tuple[Any, ...] = ()
+        if round_id is not None:
+            conditions.append("cr.round_id = ?")
+            params = (round_id,)
+        where = "WHERE " + " AND ".join(conditions)
         row = self._conn.execute(
             f"""
             SELECT
@@ -559,6 +566,7 @@ class RoundsMixin:
                 FROM creator_rounds cr
                 JOIN rounds active_round ON active_round.id = cr.round_id
                 WHERE active_round.archived_at IS NULL
+                  AND {platform_scope('cr.platform')}
             )
             SELECT
                 COUNT(*) AS creators,
@@ -786,7 +794,8 @@ class RoundsMixin:
 
     def latest_job_overall(self) -> dict[str, Any] | None:
         row = self._conn.execute(
-            "SELECT * FROM jobs ORDER BY id DESC LIMIT 1"
+            f"SELECT j.* FROM jobs j JOIN rounds r ON r.id = j.round_id "
+            f"WHERE {platform_scope('r.platform')} ORDER BY j.id DESC LIMIT 1"
         ).fetchone()
         return dict(row) if row else None
 
@@ -811,14 +820,17 @@ class RoundsMixin:
 
     def latest_active_job(self) -> dict[str, Any] | None:
         row = self._conn.execute(
-            "SELECT * FROM jobs WHERE status IN ('pending', 'running') "
-            "ORDER BY id DESC LIMIT 1"
+            f"SELECT j.* FROM jobs j JOIN rounds r ON r.id = j.round_id "
+            f"WHERE j.status IN ('pending', 'running') "
+            f"AND {platform_scope('r.platform')} ORDER BY j.id DESC LIMIT 1"
         ).fetchone()
         return dict(row) if row else None
 
     def count_active_jobs(self) -> int:
         row = self._conn.execute(
-            "SELECT COUNT(*) AS n FROM jobs WHERE status IN ('pending', 'running')"
+            f"SELECT COUNT(*) AS n FROM jobs j JOIN rounds r ON r.id = j.round_id "
+            f"WHERE j.status IN ('pending', 'running') "
+            f"AND {platform_scope('r.platform')}"
         ).fetchone()
         return int(row["n"])
 

@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Link2, LoaderCircle, Plus, RotateCcw, RotateCw, Search, UserPlus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Link2, LoaderCircle, Plus, RotateCcw, RotateCw, Search } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, downloadFile } from "@/shared/api";
+import { api, downloadFile } from "@/shared/api";
 import { canonicalSearch } from "@/shared/query-string";
 import { fmtDateTime, fmtNumber } from "@/shared/format";
 import { useAuth } from "@/shared/auth-context";
@@ -76,14 +76,6 @@ function useDebounced<T>(value: T, delay = 300) {
 
 const DEFAULT_STATUS_FILTER: string[] = [];
 
-export function hasQuickConvertIdentity(
-  lead: Pick<Lead, "status" | "account_id" | "platform_handle" | "profile_url">,
-) {
-  return lead.status !== "converted" && Boolean(
-    lead.account_id.trim() || lead.platform_handle.trim() || lead.profile_url.trim()
-  );
-}
-
 export function LeadsPage() {
   const { user } = useAuth();
   const canCollect = user?.role === "admin" || Boolean(user?.can_collect);
@@ -122,7 +114,6 @@ export function LeadsPage() {
     return Number.isFinite(value) && value > 0 ? value : null;
   });
   const [createOpen, setCreateOpen] = useState(false);
-  const [quickConvertTarget, setQuickConvertTarget] = useState<Lead | null>(null);
   const [bulkOpen, setBulkOpen] = useState(false);
   const leadStatuses = meta?.lead_statuses ?? [];
   const leadSources = meta?.lead_sources ?? [];
@@ -154,6 +145,16 @@ export function LeadsPage() {
   useEffect(() => {
     if (!canCollect) setRoundFilter(null);
   }, [canCollect]);
+
+  useEffect(() => {
+    if (
+      platform &&
+      platforms.length > 0 &&
+      !platforms.some((item) => item.code === platform)
+    ) {
+      setPlatform("");
+    }
+  }, [platform, platforms]);
 
   const currentParams = new URLSearchParams();
   if (roundFilter !== null) currentParams.set("round", String(roundFilter));
@@ -218,17 +219,16 @@ export function LeadsPage() {
     queryFn: () => api.getLeadFacets(roundFilter),
   });
 
-  const platformOptions = leadFacetsQuery.data?.platforms.length
-    ? leadFacetsQuery.data.platforms.map((item) => ({
-        code: item.value,
-        label: `${platforms.find((platform) => platform.code === item.value)?.label ?? item.value} (${item.count})`,
-      }))
-    : platforms;
+  const platformFacetOptions = (leadFacetsQuery.data?.platforms ?? [])
+    .filter((item) => platforms.some((platform) => platform.code === item.value))
+    .map((item) => ({
+      code: item.value,
+      label: `${platforms.find((platform) => platform.code === item.value)?.label ?? item.value} (${item.count})`,
+    }));
+  const platformOptions = platformFacetOptions.length ? platformFacetOptions : platforms;
   const owners: LeadOwner[] = ownersQuery.data ?? [];
   const assignableOwners = user?.role === "admin" ? owners : owners.filter((item) => item.id === user?.id);
   const total = leadsQuery.data?.total ?? 0;
-  const hasQuickConvertAction =
-    canCollect && (leadsQuery.data?.items ?? []).some(hasQuickConvertIdentity);
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   useEffect(() => {
     if (leadsQuery.data && page > totalPages) setPage(totalPages);
@@ -258,71 +258,6 @@ export function LeadsPage() {
     ]) {
       await queryClient.invalidateQueries({ queryKey: key });
     }
-  };
-
-  const quickConvertMutation = useMutation({
-    mutationFn: (lead: Lead) =>
-      api.convertLead(lead.id, {
-        account_id: lead.account_id || "",
-        platform_handle: lead.platform_handle || "",
-        profile_url: lead.profile_url || "",
-        fetch: true,
-      }),
-    onSuccess: async (_result, lead) => {
-      toast.success(`已将「${lead.nickname || `线索 #${lead.id}`}」转为达人（待采用）并补全资料，请到达人库审核`);
-      await refresh();
-    },
-    onError: (error, lead) => {
-      if (error instanceof ApiError && error.status === 409) {
-        setSelectedLeadId(lead.id);
-        toast.warning("账号校验不一致，请在线索详情中确认后再转换");
-        return;
-      }
-      toast.error(error instanceof Error ? error.message : "转为达人失败");
-    },
-  });
-  const convertingLeadId = quickConvertMutation.isPending
-    ? quickConvertMutation.variables?.id
-    : null;
-
-  const quickConvertState = (lead: Lead) => {
-    const visible = Boolean(
-      canCollect &&
-        canEditLeads &&
-        (lead.account_id.trim() ||
-          lead.platform_handle.trim() ||
-          lead.profile_url.trim()) &&
-        lead.status !== "converted",
-    );
-    if (!visible) return { visible, disabled: true, reason: "" };
-    if (quickConvertMutation.isPending) {
-      return { visible, disabled: true, reason: "正在转换其他线索，请稍候" };
-    }
-    if (lead.status !== "unverified" && lead.status !== "verifying") {
-      return {
-        visible,
-        disabled: true,
-        reason: "仅待核实或核实中的线索可以转为达人",
-      };
-    }
-    if (
-      user?.role !== "admin" &&
-      lead.owner_user_id != null &&
-      lead.owner_user_id !== user?.id
-    ) {
-      return { visible, disabled: true, reason: "只能转换自己负责的线索" };
-    }
-    if (lead.source_round_id == null && lead.matched_round_id == null) {
-      return { visible, disabled: true, reason: "线索没有关联采集轮次" };
-    }
-    if (!lead.account_id.trim() && lead.identity_status !== "verified") {
-      return {
-        visible,
-        disabled: true,
-        reason: "请先打开线索校验账号，确认后再转换",
-      };
-    }
-    return { visible, disabled: false, reason: "自动选择最便宜服务商，转为达人并补全资料" };
   };
 
   const runExport = (format: "csv" | "xlsx") => {
@@ -563,7 +498,6 @@ export function LeadsPage() {
                 <TableHead>来源</TableHead>
                 <TableHead><span title="线索负责人只影响编辑和转化权限">负责人</span></TableHead>
                 <TableHead>线索状态</TableHead>
-                {hasQuickConvertAction ? <TableHead>操作</TableHead> : null}
                 <TableHead>更新时间</TableHead>
               </TableRow>
             </TableHeader>
@@ -622,15 +556,6 @@ export function LeadsPage() {
                   </TableCell>
                   <TableCell className="text-muted-foreground">{lead.owner_username || "未分配"}</TableCell>
                   <TableCell><LeadStatusBadge status={lead.status} label={lead.status_label} /></TableCell>
-                  {hasQuickConvertAction ? (
-                    <TableCell>
-                      <LeadQuickConvertButton
-                        {...quickConvertState(lead)}
-                        converting={convertingLeadId === lead.id}
-                        onClick={() => setQuickConvertTarget(lead)}
-                      />
-                    </TableCell>
-                  ) : null}
                   <TableCell className="text-muted-foreground">{lead.updated_at ? fmtDateTime(lead.updated_at) : "—"}</TableCell>
                 </TableRow>
               ))}
@@ -649,37 +574,6 @@ export function LeadsPage() {
           onClose={() => setSelectedLeadId(null)}
         />
       ) : null}
-
-      <AlertDialog
-        open={quickConvertTarget !== null}
-        onOpenChange={(open) => {
-          if (!open) setQuickConvertTarget(null);
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>转为达人并补全资料？</AlertDialogTitle>
-            <AlertDialogDescription>
-              将把「{quickConvertTarget?.nickname || `线索 #${quickConvertTarget?.id ?? ""}`}」转为达人（待采用），
-              自动选择当前最便宜的服务商并抓取主页资料，可能产生费用。
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={quickConvertMutation.isPending}>取消</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={quickConvertMutation.isPending}
-              onClick={(event) => {
-                event.preventDefault();
-                if (!quickConvertTarget) return;
-                quickConvertMutation.mutate(quickConvertTarget);
-                setQuickConvertTarget(null);
-              }}
-            >
-              确认转换
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
 
       <BulkLeadDialog
         open={bulkOpen}
@@ -706,38 +600,6 @@ export function LeadsPage() {
         }}
       />
     </Page>
-  );
-}
-
-function LeadQuickConvertButton({
-  visible,
-  disabled,
-  reason,
-  converting,
-  onClick,
-}: {
-  visible: boolean;
-  disabled: boolean;
-  reason: string;
-  converting: boolean;
-  onClick: () => void;
-}) {
-  if (!visible) return null;
-  return (
-    <Button
-      size="sm"
-      variant="outline"
-      className="h-7 px-2 text-xs"
-      disabled={disabled || converting}
-      title={converting ? "正在转换并补全资料" : reason}
-      onClick={(event) => {
-        event.stopPropagation();
-        onClick();
-      }}
-    >
-      {converting ? <LoaderCircle className="animate-spin" /> : <UserPlus />}
-      {converting ? "转换中" : "转为达人"}
-    </Button>
   );
 }
 
@@ -886,7 +748,7 @@ function CreateLeadDialog({
                   value={platformHandle}
                   disabled={mutation.isPending}
                   onChange={(event) => setPlatformHandle(event.target.value)}
-                  placeholder="小红书号 / 微博号 / 抖音号等"
+                  placeholder="小红书号 / 抖音号"
                   autoComplete="off"
                 />
               </div>

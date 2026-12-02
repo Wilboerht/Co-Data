@@ -118,6 +118,59 @@ class ApiTests(unittest.TestCase):
         keywords = self.client.get("/api/keywords").json()
         self.assertEqual(keywords[0]["word"], "咖啡")
 
+    def test_hidden_platforms_are_not_listed_or_accessible(self) -> None:
+        with Database(self.settings.output_dir) as db:
+            hidden_round_id = db.create_round(
+                ["微博"], pages=1, name="HIDDEN-WEIBO", platform="weibo"
+            )
+            db.add_creator_round(hidden_round_id, "weibo", "w1")
+            hidden_lead_id = db.create_lead(platform="weibo", nickname="微博线索")
+
+        meta = self.client.get("/api/meta").json()
+        self.assertEqual(
+            [item["code"] for item in meta["platforms"]], ["xhs", "douyin"]
+        )
+        rounds = self.client.get("/api/rounds").json()
+        self.assertEqual([item["id"] for item in rounds], [self.round_id])
+        creators = self.client.get("/api/creators").json()
+        self.assertEqual(creators["total"], 1)
+        self.assertEqual(
+            [item["value"] for item in self.client.get("/api/creators/facets").json()["platforms"]],
+            ["xhs"],
+        )
+        leads = self.client.get("/api/leads").json()
+        self.assertEqual(leads["total"], 0)
+        self.assertEqual(
+            self.client.get("/api/leads", params={"platform": "weibo"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get(f"/api/leads/{hidden_lead_id}").status_code, 404
+        )
+        self.assertEqual(
+            self.client.get(f"/api/rounds/{hidden_round_id}").status_code, 404
+        )
+        self.assertEqual(
+            self.client.get(
+                f"/api/rounds/{hidden_round_id}/creators/weibo/w1"
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(f"/api/rounds/{hidden_round_id}/export").status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                "/api/leads",
+                json={"platform": "weibo", "nickname": "隐藏平台"},
+            ).status_code,
+            400,
+        )
+        dashboard = self.client.get("/api/dashboard").json()
+        self.assertEqual(dashboard["counts"]["rounds"], 1)
+        self.assertEqual(dashboard["counts"]["leads"], 0)
+
     def test_creator_endpoints(self) -> None:
         payload = self.client.get(f"/api/rounds/{self.round_id}/creators").json()
         self.assertEqual(payload["total"], 1)
@@ -1960,6 +2013,10 @@ class ApiTests(unittest.TestCase):
         self.assertIsNone(balance["remaining"])
 
     def test_settings_lists_platform_capabilities(self) -> None:
+        meta = self.client.get("/api/meta").json()
+        self.assertEqual(
+            [item["code"] for item in meta["platforms"]], ["xhs", "douyin"]
+        )
         settings_payload = self.client.get("/api/settings").json()
         self.assertIn("providers", settings_payload)
         self.assertIn("platforms", settings_payload)

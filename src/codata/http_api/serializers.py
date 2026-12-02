@@ -25,6 +25,7 @@ from ..lead_statuses import (
 )
 from ..normalize import format_fans_wan, normalize_tier_label, split_tags
 from ..panel.queries import JOB_STATUS_LABELS, PLATFORM_LABELS, ROUND_STATUS_LABELS
+from ..platform_scope import is_visible_platform
 from ..statuses import STATUS_CODES, STATUS_LABELS, normalize_status
 from .dependencies import require_user
 from .state import _round_names_visible, settings
@@ -176,6 +177,8 @@ def _cooperation_case_payload(db: Database, case_id: int) -> dict[str, Any]:
     if not detail:
         raise HTTPException(404, "合作记录不存在")
     case = _case_dict(detail["case"])
+    if not is_visible_platform(case.get("platform")):
+        raise HTTPException(404, "合作记录不存在")
     case["summary_info"] = detail["summary"]
     creator_platform = case["platform"]
     creator_user_id = case["user_id"]
@@ -485,6 +488,9 @@ def _validate_lead_status(value: str | None) -> str | None:
     return code
 
 def _detail_payload(db: Database, round_id: int, platform: str, user_id: str) -> dict[str, Any]:
+    round_row = db.get_round(round_id)
+    if not round_row or not is_visible_platform(round_row.get("platform")):
+        raise HTTPException(404, "轮次不存在")
     rows = db.creator_table(round_id, platform=platform, user_id=user_id)
     row = rows[0] if rows else None
     if not row:

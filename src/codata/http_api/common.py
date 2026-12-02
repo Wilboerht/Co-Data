@@ -115,6 +115,7 @@ from ..normalize import (
     normalize_tier_label,
     split_tags,
 )
+from ..platform_scope import VISIBLE_PLATFORM_CODES, is_visible_platform
 from ..platforms import PlatformConfigError, load_registry
 from ..providers import build_provider
 from ..panel.queries import EXPORT_COLUMNS, JOB_STATUS_LABELS, PLATFORM_LABELS, ROUND_STATUS_LABELS
@@ -428,7 +429,11 @@ def _settings_payload(include_paths: bool = False) -> dict[str, Any]:
     credentials_ok = bool(settings.host and settings.token)
     try:
         registry = load_registry(settings)
-        platforms_payload = registry.public_platforms()
+        platforms_payload = [
+            item
+            for item in registry.public_platforms()
+            if item.get("code") in VISIBLE_PLATFORM_CODES
+        ]
         providers_payload = registry.public_providers()
         credentials_ok = any(
             option.ready
@@ -1141,6 +1146,9 @@ def _ensure_creator_exists(
     platform: str,
     user_id: str,
 ) -> dict[str, Any]:
+    round_row = db.get_round(round_id)
+    if not round_row or not is_visible_platform(round_row.get("platform")):
+        raise HTTPException(404, "轮次不存在")
     owner = db.creator_owner(round_id, platform, user_id)
     if not owner:
         raise HTTPException(404, "达人不存在")

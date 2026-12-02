@@ -102,7 +102,7 @@ class LeadsMixin:
         sources: Iterable[str] | None = None,
         owner: str | None = None,
     ) -> tuple[str, list[Any]]:
-        conditions: list[str] = ["1 = 1"]
+        conditions: list[str] = ["1 = 1", platform_scope("l.platform")]
         params: list[Any] = []
         if round_id is not None:
             conditions.append(
@@ -111,8 +111,11 @@ class LeadsMixin:
             )
             params.append(round_id)
         if platform:
-            conditions.append("l.platform = ?")
-            params.append(platform)
+            if is_visible_platform(platform):
+                conditions.append("l.platform = ?")
+                params.append(platform)
+            else:
+                conditions.append("1 = 0")
         if search and search.strip():
             escaped = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             like = f"%{escaped}%"

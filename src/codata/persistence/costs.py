@@ -58,15 +58,30 @@ class CostsMixin:
             )
 
     def sum_round_cost(self, round_id: int | None) -> int:
+        archived_conditions = [platform_scope("r.platform")]
+        api_conditions = [platform_scope("r.platform")]
+        archived_params: tuple[Any, ...] = ()
+        api_params: tuple[Any, ...] = ()
+        if round_id is not None:
+            archived_conditions.append("rct.round_id = ?")
+            api_conditions.append("ac.round_id = ?")
+            archived_params = (round_id,)
+            api_params = (round_id,)
+        else:
+            api_conditions = [
+                f"(ac.round_id IS NULL OR {platform_scope('r.platform')})"
+            ]
         archived = self._conn.execute(
-            "SELECT COALESCE(SUM(total), 0) AS total FROM round_cost_totals"
-            + (" WHERE round_id = ?" if round_id is not None else ""),
-            (round_id,) if round_id is not None else (),
+            "SELECT COALESCE(SUM(rct.total), 0) AS total FROM round_cost_totals rct "
+            "JOIN rounds r ON r.id = rct.round_id "
+            f"WHERE {' AND '.join(archived_conditions)}",
+            archived_params,
         ).fetchone()
         row = self._conn.execute(
-            "SELECT COALESCE(SUM(cost), 0) AS total FROM api_calls"
-            + (" WHERE round_id = ?" if round_id is not None else ""),
-            (round_id,) if round_id is not None else (),
+            "SELECT COALESCE(SUM(ac.cost), 0) AS total FROM api_calls ac "
+            "LEFT JOIN rounds r ON r.id = ac.round_id "
+            f"WHERE {' AND '.join(api_conditions)}",
+            api_params,
         ).fetchone()
         archived_total = int((archived["total"] if archived else 0) or 0)
         return archived_total + int(row["total"] or 0)

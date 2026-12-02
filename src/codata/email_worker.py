@@ -17,6 +17,7 @@ from .email_crypto import EmailKeyError, decrypt_secret, key_fingerprint
 from .email_sender import EmailSendError, get_smtp_credential, send_plain_email
 from .email_signature import compose_email_bodies
 from .email_templates import creator_context, render_template
+from .platform_scope import platform_scope
 
 TICK_SECONDS = 5
 MAX_ATTEMPTS = 3
@@ -282,11 +283,13 @@ def _claim_recipient(
         ).fetchone()
         if not campaign or str(campaign["status"]) not in {"scheduled", "sending"}:
             return None
+        platform_filter = platform_scope("creator_platform")
         row = db._conn.execute(
-            """
+            f"""
             SELECT * FROM email_recipients
             WHERE campaign_id = ? AND status = 'pending'
               AND (next_attempt_at IS NULL OR next_attempt_at <= ?)
+              AND {platform_filter}
             ORDER BY id ASC LIMIT 1
             """,
             (int(campaign_id), now_iso),

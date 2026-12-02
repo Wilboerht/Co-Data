@@ -330,6 +330,13 @@ export function CreatorsPage() {
     if (!canCollect) setRoundFilter(null);
   }, [canCollect]);
 
+  useEffect(() => {
+    const allowed = meta?.platforms ?? [];
+    if (platform && allowed.length > 0 && !allowed.some((item) => item.code === platform)) {
+      setPlatform(allowed[0]?.code ?? "");
+    }
+  }, [platform, meta?.platforms]);
+
   const facetsQuery = useQuery({
     queryKey: ["facets", roundFilter, platform],
     queryFn: () => api.getFacets(roundFilter, platform),
@@ -753,7 +760,9 @@ export function CreatorsPage() {
   const activeFilters =
     statusFilter.length + cooperationFilter.length + tierFilter.length + advancedFilterCount +
     (debouncedSearch ? 1 : 0) + (ownerFilter ? 1 : 0) + labelFilter.length;
-  const platformTabs = facetsQuery.data?.platforms ?? [];
+  const platformTabs = (facetsQuery.data?.platforms ?? []).filter(
+    (item) => platformLabels.size === 0 || platformLabels.has(item.value),
+  );
   const cooperationLabelMap = new Map(
     cooperationStatuses.map((item) => [item.code, item.label]),
   );

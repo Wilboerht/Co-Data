@@ -76,9 +76,6 @@ const SMTP_PRESETS = [
 const BASE_PLATFORMS = [
   { value: "xhs", label: "小红书" },
   { value: "douyin", label: "抖音" },
-  { value: "bilibili", label: "B 站" },
-  { value: "zhihu", label: "知乎" },
-  { value: "instagram", label: "Instagram" },
 ];
 
 const WEEKDAYS = [
@@ -815,7 +812,7 @@ export function EmailPage() {
       >
         <PageHeader
           title="自动发件"
-          description="直接查看符合发送条件的达人，选择后按账号策略排队发送；无需创建任务。"
+          description="选择达人后按账号策略排队发送，无需创建任务。"
           actions={
             <>
               <TabsList>
@@ -843,7 +840,7 @@ export function EmailPage() {
         <div className="space-y-6">
           <Section
             title="发件账号"
-            description="账号只维护 SMTP 和发送策略；邮件内容由全局模板和公司签名统一管理。"
+            description="维护 SMTP 连接与发送策略。"
             actions={
               <Button size="sm" onClick={openCreateAccount}>
                 <Plus /> 添加账号
@@ -1052,21 +1049,9 @@ export function EmailPage() {
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs text-muted-foreground">
-                      {activeTemplate?.subject || "请选择或创建邮件模板"}
-                    </div>
-                    <div className="truncate text-xs text-muted-foreground">
-                      {activeTemplate?.body || "模板在「邮件模板」中维护"}
-                    </div>
+                  <div className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+                    {activeTemplate?.subject || "请选择或创建邮件模板"}
                   </div>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => setTab("templates")}
-                  >
-                    <Pencil /> 模板管理
-                  </Button>
                   <Button
                     size="sm"
                     variant="outline"
@@ -1117,7 +1102,6 @@ export function EmailPage() {
 
           <Section
             title="筛选"
-            description="筛选条件只影响当前列表，不会改变账号的发件策略。"
             actions={
               hasFilters ? (
                 <Button variant="ghost" size="sm" onClick={resetFilters}>
@@ -1245,7 +1229,7 @@ export function EmailPage() {
 
           <Section
             title="达人发件列表"
-            description="展示未联系达人和最近发送记录；未采用的达人会标出，但不会进入发送。"
+            description="未采用达人只展示，不会进入发送。"
             contentClassName="px-0"
             actions={
               selectedItems.length > 0 ? (
@@ -1533,7 +1517,7 @@ export function EmailPage() {
               {editingAccount ? "发件设置" : "添加发件账号"}
             </DialogTitle>
             <DialogDescription>
-              先填写账号、SMTP 和发送策略；邮件模板与公司签名在账号页统一管理。
+              配置 SMTP 与发送策略；模板和签名在「邮件模板」中维护。
             </DialogDescription>
           </DialogHeader>
 
@@ -1592,9 +1576,6 @@ export function EmailPage() {
                       onChange={(event) => updateAccountForm({ label: event.target.value })}
                       placeholder="例如：Jessi / NIHPLOD 中国"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      用于账号切换和模板变量 {"{{account_name}}"}，收件人看不到。
-                    </p>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="account-from-name">发件人名称</Label>
@@ -1604,9 +1585,6 @@ export function EmailPage() {
                       onChange={(event) => updateAccountForm({ from_name: event.target.value })}
                       placeholder="例如：Jessi Zhang"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      收件人看到的 From 名称，模板里用 {"{{sender_name}}"}。
-                    </p>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="account-title">职位</Label>
@@ -1629,9 +1607,6 @@ export function EmailPage() {
                       }
                       placeholder="例如：jessi3587"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      模板里用 {"{{sender_wechat}}"}；留空则不展示。
-                    </p>
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="account-from-email">发件邮箱</Label>
@@ -1652,9 +1627,6 @@ export function EmailPage() {
                       onChange={(event) => updateAccountForm({ reply_to: event.target.value })}
                       placeholder="reply@example.com"
                     />
-                    <p className="text-xs text-muted-foreground">
-                      收件人回复时发送到该地址；留空则回复发件邮箱。
-                    </p>
                   </div>
                 </div>
                 {editingAccount ? (

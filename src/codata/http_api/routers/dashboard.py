@@ -12,6 +12,7 @@ from ..common import (
     _round_names_visible,
     _round_payload,
     get_db,
+    is_visible_platform,
     require_user,
 )
 
@@ -39,6 +40,10 @@ def dashboard_queue(
         raise HTTPException(400, "scope 参数无效")
     if sort not in {"potential", "ratio", "updated"}:
         raise HTTPException(400, "sort 参数无效")
+    if round_id is not None:
+        round_row = db.get_round(round_id)
+        if not round_row or not is_visible_platform(round_row.get("platform")):
+            raise HTTPException(404, "轮次不存在")
     actor = require_user(http_request)
     result = db.action_queue(
         actor_id=int(actor["id"]),
@@ -61,8 +66,10 @@ def dashboard_activity(
     round_id: int | None = None,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if round_id is not None and not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    if round_id is not None:
+        round_row = db.get_round(round_id)
+        if not round_row or not is_visible_platform(round_row.get("platform")):
+            raise HTTPException(404, "轮次不存在")
     return db.activity_calendar(days, tz_offset, round_id=round_id)
 
 @router.get("/api/dashboard")
@@ -96,7 +103,8 @@ def dashboard(
             }
         )
         return payload
-    if not db.get_round(round_id):
+    round_row = db.get_round(round_id)
+    if not round_row or not is_visible_platform(round_row.get("platform")):
         raise HTTPException(404, "轮次不存在")
     round_payload = _round_payload(db, round_id)
     breakdown = db.dashboard_breakdown(round_id, stale_days=stale_days)

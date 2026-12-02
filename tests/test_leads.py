@@ -123,12 +123,15 @@ class LeadTests(unittest.TestCase):
         self.assertEqual(lead["account_id"], "u1")
 
     def test_lead_update_and_facets(self) -> None:
-        lead_id = self.db.create_lead(platform="weibo", nickname="微博线索")
+        lead_id = self.db.create_lead(platform="xhs", nickname="小红书线索")
+        self.db.create_lead(platform="weibo", nickname="微博线索")
         self.db.update_lead(lead_id, status="discarded", owner_user_id=None)
         self.assertEqual(self.db.get_lead(lead_id)["status"], "discarded")
         facets = self.db.lead_facets()
-        self.assertTrue(any(item["value"] == "weibo" for item in facets["platforms"]))
+        self.assertEqual([item["value"] for item in facets["platforms"]], ["xhs"])
         self.assertTrue(any(item["value"] == "discarded" for item in facets["statuses"]))
+        page = self.db.query_leads(platform="weibo")
+        self.assertEqual(page["total"], 0)
 
     def test_conversion_reuses_matched_internal_id(self) -> None:
         self.db.add_creator_round(self.round_id, "xhs", "u1", account_id="alias")

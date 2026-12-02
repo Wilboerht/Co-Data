@@ -397,7 +397,7 @@ export function BulkLeadDialog({
               <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
                 平台,昵称,账号,主页URL,原始标题
               </code>
-              。账号填小红书号/微博号等平台账号；如已有平台用户 ID，可加一列表头写「用户ID」。支持从 CSV / TXT 导入，表头行会自动跳过。
+              。账号填小红书号/抖音号；如已有平台用户 ID，可加一列表头写「用户ID」。支持从 CSV / TXT 导入，表头行会自动跳过。
             </DialogDescription>
           </DialogHeader>
 

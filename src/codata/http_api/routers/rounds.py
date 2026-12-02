@@ -19,6 +19,7 @@ from ..common import (
     _round_names_visible,
     _round_payload,
     get_db,
+    is_visible_platform,
     load_registry,
     require_admin,
     require_collector,
@@ -29,6 +30,13 @@ from ..common import (
 )
 
 router = APIRouter()
+
+
+def _visible_round_or_404(db: Database, round_id: int) -> dict[str, Any]:
+    round_row = db.get_round(round_id)
+    if not round_row or not is_visible_platform(round_row.get("platform")):
+        raise HTTPException(404, "轮次不存在")
+    return round_row
 
 
 @router.get("/api/rounds")
@@ -64,6 +72,8 @@ def create_round(
         raise HTTPException(400, "至少需要一个关键词")
     platform_code = request.platform.strip().lower()
     provider_code = request.provider.strip().lower()
+    if not is_visible_platform(platform_code):
+        raise HTTPException(400, "仅支持小红书和抖音")
     try:
         registry = load_registry(settings)
         platform = registry.platform(platform_code)
@@ -129,6 +139,7 @@ def create_round(
 
 @router.get("/api/rounds/{round_id}")
 def get_round(round_id: int, db: Database = Depends(get_db)) -> dict[str, Any]:
+    _visible_round_or_404(db, round_id)
     return _round_payload(db, round_id)
 
 @router.get("/api/rounds/{round_id}/impact")
@@ -137,6 +148,7 @@ def round_impact(
     admin: dict[str, Any] = Depends(require_admin),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
+    _visible_round_or_404(db, round_id)
     try:
         return db.round_impact(round_id)
     except ValueError as exc:
@@ -149,6 +161,7 @@ def archive_round(
     admin: dict[str, Any] = Depends(require_admin),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
+    _visible_round_or_404(db, round_id)
     try:
         db.archive_round(round_id)
     except ValueError as exc:
@@ -169,6 +182,7 @@ def restore_round(
     admin: dict[str, Any] = Depends(require_admin),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
+    _visible_round_or_404(db, round_id)
     try:
         db.restore_round(round_id)
     except ValueError as exc:
@@ -190,9 +204,7 @@ def purge_round(
     admin: dict[str, Any] = Depends(require_admin),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    round_row = db.get_round(round_id)
-    if not round_row:
-        raise HTTPException(404, "轮次不存在")
+    round_row = _visible_round_or_404(db, round_id)
     if (payload.confirm_name or "").strip() != str(round_row.get("name") or ""):
         raise HTTPException(400, "轮次名称确认不匹配")
     impact = db.round_impact(round_id)
@@ -228,9 +240,7 @@ def run_round(
     db: Database = Depends(get_db),
     collector: dict[str, Any] = Depends(require_collector),
 ) -> dict[str, Any]:
-    round_row = db.get_round(round_id)
-    if not round_row:
-        raise HTTPException(404, "轮次不存在")
+    round_row = _visible_round_or_404(db, round_id)
     if round_row.get("archived_at"):
         raise HTTPException(400, "已归档轮次不能运行采集，请先恢复")
     previous_provider = round_row.get("provider") or "auto"
@@ -276,16 +286,14 @@ def creator_facets(
     platform: str | None = None,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    _visible_round_or_404(db, round_id)
     return db.creator_facets(round_id, platform=platform)
 
 @router.get("/api/rounds/{round_id}/job")
 def latest_job(round_id: int, db: Database = Depends(get_db)) -> dict[str, Any] | None:
     if not _round_names_visible():
         return None
-    if not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    _visible_round_or_404(db, round_id)
     return _job_dict(db.latest_job(round_id))
 
 @router.get("/api/rounds/{round_id}/jobs")
@@ -294,8 +302,7 @@ def round_jobs(
     db: Database = Depends(get_db),
     collector: dict[str, Any] = Depends(require_collector),
 ) -> dict[str, Any]:
-    if not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    _visible_round_or_404(db, round_id)
     return {"items": [_job_dict(item) for item in db.jobs_for_round(round_id)]}
 
 @router.get("/api/jobs/active")
@@ -328,6 +335,7 @@ def cancel_job(
     job = db.get_job(job_id)
     if not job:
         raise HTTPException(404, "任务不存在")
+    _visible_round_or_404(db, int(job.get("round_id") or 0))
     if job.get("status") not in ("pending", "running"):
         raise HTTPException(409, "任务已结束")
     if actor.get("role") != "admin":
@@ -359,8 +367,7 @@ def recent_calls(
     collector: dict[str, Any] = Depends(require_collector),
     db: Database = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    if not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    _visible_round_or_404(db, round_id)
     actor = require_user(http_request)
     job = db.latest_job(round_id)
     rows = db.recent_api_calls(
@@ -381,8 +388,7 @@ def job_log(
     collector: dict[str, Any] = Depends(require_collector),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    _visible_round_or_404(db, round_id)
     actor = require_user(http_request)
     show_path = actor.get("role") == "admin"
     job = db.latest_job(round_id)

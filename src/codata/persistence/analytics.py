@@ -6,14 +6,15 @@ from .common import *  # noqa: F401,F403
 
 class AnalyticsMixin:
     def lead_metrics(self, round_id: int | None = None) -> dict[str, int]:
-        where = ""
+        conditions = [platform_scope("l.platform")]
         params: list[Any] = []
         if round_id is not None:
-            where = (
-                "WHERE EXISTS (SELECT 1 FROM lead_rounds lr "
+            conditions.append(
+                "EXISTS (SELECT 1 FROM lead_rounds lr "
                 "WHERE lr.lead_id = l.id AND lr.round_id = ?)"
             )
             params = [round_id]
+        where = "WHERE " + " AND ".join(conditions)
         rows = self._conn.execute(
             f"SELECT l.status, COUNT(*) AS n FROM leads l {where} GROUP BY l.status",
             params,
@@ -25,14 +26,15 @@ class AnalyticsMixin:
         return result
 
     def lead_facets(self, round_id: int | None = None) -> dict[str, Any]:
-        where = ""
+        conditions = [platform_scope("l.platform")]
         params: list[Any] = []
         if round_id is not None:
-            where = (
-                "WHERE EXISTS (SELECT 1 FROM lead_rounds lr "
+            conditions.append(
+                "EXISTS (SELECT 1 FROM lead_rounds lr "
                 "WHERE lr.lead_id = l.id AND lr.round_id = ?)"
             )
             params = [round_id]
+        where = "WHERE " + " AND ".join(conditions)
 
         def facet(column: str) -> list[dict[str, Any]]:
             rows = self._conn.execute(
@@ -45,8 +47,12 @@ class AnalyticsMixin:
                 for row in rows
             ]
 
-        round_where = "WHERE lr.round_id = ?" if round_id is not None else ""
-        round_params: list[Any] = [round_id] if round_id is not None else []
+        round_conditions = [platform_scope("l.platform")]
+        round_params: list[Any] = []
+        if round_id is not None:
+            round_conditions.append("lr.round_id = ?")
+            round_params.append(round_id)
+        round_where = "WHERE " + " AND ".join(round_conditions)
         round_rows = self._conn.execute(
             f"SELECT lr.round_id AS value, COUNT(DISTINCT lr.lead_id) AS count "
             f"FROM lead_rounds lr JOIN leads l ON l.id = lr.lead_id {round_where} "
@@ -74,12 +80,14 @@ class AnalyticsMixin:
         }
 
         def duplicate_groups(column: str) -> int:
+            scope = platform_scope("platform")
             row = self._conn.execute(
                 f"""
                 SELECT COUNT(*) AS n FROM (
                     SELECT 1 FROM leads
                     WHERE {column} IS NOT NULL AND {column} <> ''
                       AND status NOT IN ('duplicate', 'discarded')
+                      AND {scope}
                     GROUP BY platform, {column}
                     HAVING COUNT(*) > 1
                 )
@@ -97,12 +105,18 @@ class AnalyticsMixin:
         }
 
     def counts(self) -> dict[str, int]:
-        def count(table: str) -> int:
-            return int(self._conn.execute(f"SELECT COUNT(*) AS n FROM {table}").fetchone()["n"])
+        def count(table: str, column: str = "platform") -> int:
+            return int(
+                self._conn.execute(
+                    f"SELECT COUNT(*) AS n FROM {table} WHERE {platform_scope(column)}"
+                ).fetchone()["n"]
+            )
 
         return {
             "rounds": count("rounds"),
-            "keywords": count("keywords"),
+            "keywords": int(
+                self._conn.execute("SELECT COUNT(*) AS n FROM keywords").fetchone()["n"]
+            ),
             "notes": count("notes"),
             "creators": count("creators"),
             "creator_rounds": count("creator_rounds"),
@@ -126,7 +140,7 @@ class AnalyticsMixin:
             ) cr
             LEFT JOIN creators c ON c.platform = cr.platform AND c.user_id = cr.user_id
             """
-            where = "cr.rn = 1"
+            where = f"cr.rn = 1 AND {platform_scope('cr.platform')}"
             params: tuple[Any, ...] = ()
             status_sql = "cr.status"
         else:
@@ -134,7 +148,7 @@ class AnalyticsMixin:
             FROM creator_rounds cr
             LEFT JOIN creators c ON c.platform = cr.platform AND c.user_id = cr.user_id
             """
-            where = "cr.round_id = ?"
+            where = f"cr.round_id = ? AND {platform_scope('cr.platform')}"
             params = (round_id,)
             status_sql = "cr.status"
         rows = self._conn.execute(
@@ -276,7 +290,7 @@ class AnalyticsMixin:
             LEFT JOIN creators c ON c.platform = cr.platform AND c.user_id = cr.user_id
             LEFT JOIN users u ON u.id = c.follow_up_user_id
             """
-            base_where = "cr.rn = 1"
+            base_where = f"cr.rn = 1 AND {platform_scope('cr.platform')}"
         else:
             from_sql = """
             FROM creator_rounds cr
@@ -284,7 +298,7 @@ class AnalyticsMixin:
             LEFT JOIN creators c ON c.platform = cr.platform AND c.user_id = cr.user_id
             LEFT JOIN users u ON u.id = c.follow_up_user_id
             """
-            base_where = f"cr.round_id = {int(round_id)}"
+            base_where = f"cr.round_id = {int(round_id)} AND {platform_scope('cr.platform')}"
         if is_admin and include_others:
             pending_visible = "cr.status = 'pending'"
         else:
@@ -371,6 +385,11 @@ class AnalyticsMixin:
             else "creators.created_at"
         )
         collected_round = "AND cr.round_id = ?" if round_id is not None else ""
+        collected_platform = (
+            platform_scope("cr.platform")
+            if round_id is not None
+            else platform_scope("creators.platform")
+        )
         collected_params: list[Any] = [modifier, cutoff]
         if round_id is not None:
             collected_params.append(int(round_id))
@@ -381,6 +400,7 @@ class AnalyticsMixin:
             FROM {collected_from}
             WHERE {collected_timestamp} IS NOT NULL AND {collected_timestamp} <> ''
               AND substr({collected_timestamp}, 1, 19) >= datetime('now', ?)
+              AND {collected_platform}
               {collected_round}
             GROUP BY day
             """,
@@ -451,8 +471,9 @@ class AnalyticsMixin:
         }
 
     def all_status_counts(self) -> dict[str, int]:
+        scope = platform_scope("cr.platform")
         rows = self._conn.execute(
-            """
+            f"""
             WITH latest AS (
                 SELECT cr.status,
                        ROW_NUMBER() OVER (
@@ -462,6 +483,7 @@ class AnalyticsMixin:
                 FROM creator_rounds cr
                 JOIN rounds active_round ON active_round.id = cr.round_id
                 WHERE active_round.archived_at IS NULL
+                  AND {scope}
             )
             SELECT status, COUNT(*) AS n FROM latest WHERE rn = 1 GROUP BY status
             """
@@ -480,6 +502,7 @@ class AnalyticsMixin:
                 FROM creator_rounds cr
                 JOIN rounds active_round ON active_round.id = cr.round_id
                 WHERE active_round.archived_at IS NULL
+                  AND {platform_scope('cr.platform')}
             )
             SELECT {TIER_SQL} AS label, COUNT(*) AS n
             FROM latest cr
@@ -495,23 +518,30 @@ class AnalyticsMixin:
         return result
 
     def status_counts(self, round_id: int | None) -> dict[str, int]:
-        where = "" if round_id is None else "WHERE round_id = ?"
-        params = () if round_id is None else (round_id,)
+        conditions = [platform_scope("platform")]
+        params: tuple[Any, ...] = ()
+        if round_id is not None:
+            conditions.append("round_id = ?")
+            params = (round_id,)
         rows = self._conn.execute(
-            f"SELECT status, COUNT(*) AS n FROM creator_rounds {where} GROUP BY status",
+            f"SELECT status, COUNT(*) AS n FROM creator_rounds "
+            f"WHERE {' AND '.join(conditions)} GROUP BY status",
             params,
         ).fetchall()
         return {row["status"]: int(row["n"]) for row in rows}
 
     def tier_counts(self, round_id: int | None) -> dict[str, int]:
-        where = "" if round_id is None else "WHERE cr.round_id = ?"
-        params = () if round_id is None else (round_id,)
+        conditions = [platform_scope("cr.platform")]
+        params: tuple[Any, ...] = ()
+        if round_id is not None:
+            conditions.append("cr.round_id = ?")
+            params = (round_id,)
         rows = self._conn.execute(
             f"""
             SELECT {TIER_SQL} AS label, COUNT(*) AS n
             FROM creator_rounds cr
             LEFT JOIN creators c ON c.platform = cr.platform AND c.user_id = cr.user_id
-            {where}
+            WHERE {' AND '.join(conditions)}
             GROUP BY label
             """,
             params,

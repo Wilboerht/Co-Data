@@ -29,6 +29,7 @@ from ..common import (
     csv,
     get_db,
     io,
+    is_visible_platform,
     os,
     re,
     require_collector,
@@ -54,8 +55,12 @@ def export_leads(
     db: Database = Depends(get_db),
     actor: dict[str, Any] = Depends(require_user),
 ) -> Response:
-    if round_id is not None and not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    if round_id is not None:
+        round_row = db.get_round(round_id)
+        if not round_row or not is_visible_platform(round_row.get("platform")):
+            raise HTTPException(404, "轮次不存在")
+    if platform and not is_visible_platform(platform):
+        raise HTTPException(400, "线索库仅支持小红书和抖音")
     statuses = _validated_lead_statuses(status)
     owner_filter = _validated_owner_filter(owner)
     columns = _lead_export_columns(actor)
@@ -134,7 +139,8 @@ def export_round(
     collector: dict[str, Any] = Depends(require_collector),
     db: Database = Depends(get_db),
 ) -> Response:
-    if not db.get_round(round_id):
+    round_row = db.get_round(round_id)
+    if not round_row or not is_visible_platform(round_row.get("platform")):
         raise HTTPException(404, "轮次不存在")
     if scope == "all":
         platform = None
@@ -227,6 +233,8 @@ def export_all_creators(
     order: str = "desc",
     db: Database = Depends(get_db),
 ) -> Response:
+    if platform and not is_visible_platform(platform):
+        raise HTTPException(400, "达人库仅支持小红书和抖音")
     if scope == "all":
         platform = None
         search = None

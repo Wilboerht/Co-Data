@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { vi } from "vitest";
-import { hasQuickConvertIdentity, LeadsPage } from "./leads";
+import { LeadsPage } from "./leads";
 import { api } from "@/shared/api";
 
 vi.mock("@/shared/api", () => ({
@@ -22,7 +22,10 @@ vi.mock("@/shared/auth-context", () => ({
 vi.mock("@/shared/round-context", () => ({
   useRound: () => ({
     meta: {
-      platforms: [{ code: "xhs", label: "小红书" }],
+      platforms: [
+        { code: "xhs", label: "小红书" },
+        { code: "douyin", label: "抖音" },
+      ],
       lead_statuses: [
         { code: "unverified", label: "待核实", color: "", order: 1 },
         { code: "verifying", label: "核实中", color: "", order: 2 },
@@ -45,7 +48,7 @@ describe("LeadsPage URL state", () => {
     });
     vi.mocked(api.getLeadOwners).mockResolvedValue([]);
     vi.mocked(api.getLeadFacets).mockResolvedValue({
-      platforms: [{ value: "weibo", count: 951 }],
+      platforms: [{ value: "xhs", count: 951 }],
       statuses: [],
       sources: [],
       owners: [],
@@ -63,43 +66,35 @@ describe("LeadsPage URL state", () => {
           </QueryClientProvider>
         ),
       }],
-      { initialEntries: ["/leads?platform=weibo&page=2&status=unverified"] },
+      { initialEntries: ["/leads?platform=xhs&page=2&status=unverified"] },
     );
     render(<RouterProvider router={router} />);
 
-    await screen.findByText("weibo (951)");
+    await screen.findByText("小红书 (951)");
     await waitFor(() => {
       expect(api.getLeads).toHaveBeenLastCalledWith(
-        expect.objectContaining({ platform: "weibo", page: 2 }),
+        expect.objectContaining({ platform: "xhs", page: 2 }),
       );
     });
 
     await act(async () => {
-      await router.navigate("/leads?platform=xhs&page=1&status=unverified");
+      await router.navigate("/leads?platform=douyin&page=1&status=unverified");
     });
     await waitFor(() => {
       expect(api.getLeads).toHaveBeenLastCalledWith(
-        expect.objectContaining({ platform: "xhs", page: 1 }),
+        expect.objectContaining({ platform: "douyin", page: 1 }),
       );
     });
 
     await act(async () => {
       await router.navigate(-1);
     });
-    await screen.findByText("weibo (951)");
+    await screen.findByText("小红书 (951)");
     await waitFor(() => {
       expect(api.getLeads).toHaveBeenLastCalledWith(
-        expect.objectContaining({ platform: "weibo", page: 2 }),
+        expect.objectContaining({ platform: "xhs", page: 2 }),
       );
     });
   });
 
-  it("shows quick conversion for a verified handle-only lead", () => {
-    expect(hasQuickConvertIdentity({
-      status: "unverified",
-      account_id: "",
-      platform_handle: "xhs-handle",
-      profile_url: "",
-    })).toBe(true);
-  });
 });

@@ -34,6 +34,7 @@ from ..common import (
     datetime,
     get_db,
     hashlib,
+    is_visible_platform,
     json,
     mimetypes,
     os,
@@ -67,6 +68,8 @@ def create_cooperation_case(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     actor = require_user(http_request)
+    if not is_visible_platform(request.platform):
+        raise HTTPException(400, "仅支持小红书和抖音")
     status = None
     if request.status is not None and str(request.status).strip():
         status = _validated_cooperation_status(request.status, allow_empty=False)
@@ -509,6 +512,8 @@ def update_creator_cooperation(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     actor = require_user(http_request)
+    if not is_visible_platform(platform):
+        raise HTTPException(404, "达人不存在")
     status = _validated_cooperation_status(request.status, allow_empty=True)
     expected = _validated_cooperation_status(
         request.expected_status, allow_empty=True
@@ -565,6 +570,8 @@ def batch_update_cooperation(
     actor = require_user(http_request)
     status = _validated_cooperation_status(request.status, allow_empty=True)
     for item in request.items:
+        if not is_visible_platform(item.platform):
+            raise HTTPException(400, "仅支持小红书和抖音")
         _validated_cooperation_status(item.expected_status, allow_empty=True)
     try:
         result = db.bulk_update_cooperation(

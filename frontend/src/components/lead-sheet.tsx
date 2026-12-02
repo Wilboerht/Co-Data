@@ -45,7 +45,6 @@ import {
 } from "@/components/ui/select";
 import { LeadStatusBadge } from "@/components/lead-status-badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 
 type ConfirmAction = "convert" | "duplicate" | "discarded";
 
@@ -86,6 +85,25 @@ const IDENTITY_CONFIDENCE_LABELS: Record<string, string> = {
   round_account_id: "轮次账号",
   auto: "自动匹配",
 };
+
+const PROVIDER_USER_SEARCH_IDS = new Set([
+  "everyinfra",
+  "tikhub",
+  "justoneapi",
+  "socialdatax",
+  "redfox",
+]);
+
+function defaultProviderFor(
+  platform: string,
+  accountId: string,
+  profileUrl: string,
+): string {
+  if (platform === "xhs" && (accountId.trim() || profileUrl.trim())) {
+    return "dataflow";
+  }
+  return "auto";
+}
 
 const MATCH_CONFIDENCE_LABELS: Record<string, string> = {
   account_id: "账号 ID",
@@ -138,25 +156,41 @@ export function LeadSheet({
   const [accountId, setAccountId] = useState("");
   const [platformHandle, setPlatformHandle] = useState("");
   const [profileUrl, setProfileUrl] = useState("");
+  const [identityText, setIdentityText] = useState("");
+  const [identityInitial, setIdentityInitial] = useState("");
   const [nickname, setNickname] = useState("");
   const [platform, setPlatform] = useState("xhs");
-  const [provider, setProvider] = useState("auto");
+  const [provider, setProvider] = useState("dataflow");
   const [sourceRoundId, setSourceRoundId] = useState("none");
   const [fetchProfile, setFetchProfile] = useState(true);
   const [verifyResult, setVerifyResult] = useState<LeadVerifyResult | null>(null);
   const [mismatchResult, setMismatchResult] = useState<IdentityMismatch | null>(null);
   const dirtyRef = useRef(false);
   const syncedLeadIdRef = useRef<number | null>(null);
+  const serverIdentityRef = useRef("");
 
   useEffect(() => {
     if (!lead) return;
     const isNewLead = syncedLeadIdRef.current !== lead.id;
-    if (!isNewLead && dirtyRef.current) return;
+    const serverIdentity = `${lead.account_id || ""}|${lead.platform_handle || ""}|${lead.profile_url || ""}`;
+    const serverIdentityChanged = serverIdentityRef.current !== serverIdentity;
+    if (!isNewLead && dirtyRef.current && !serverIdentityChanged) return;
+    serverIdentityRef.current = serverIdentity;
     setAccountId(lead.account_id || "");
     setPlatformHandle(lead.platform_handle || "");
     setProfileUrl(lead.profile_url || "");
+    const nextIdentity = lead.platform_handle || lead.profile_url || "";
+    setIdentityText(nextIdentity);
+    setIdentityInitial(nextIdentity);
     setNickname(lead.nickname || "");
     setPlatform(lead.platform || "xhs");
+    setProvider(
+      defaultProviderFor(
+        lead.platform || "xhs",
+        lead.account_id || "",
+        lead.profile_url || "",
+      ),
+    );
     setSourceRoundId(lead.source_round_id ? String(lead.source_round_id) : "none");
     setVerifyResult(null);
     syncedLeadIdRef.current = lead.id;
@@ -175,15 +209,29 @@ export function LeadSheet({
     setFetchProfile(!lead.matched_creator);
   }, [lead?.id, lead?.matched_creator?.user_id]);
   const platforms = meta?.platforms ?? [];
+  const identityValue = identityText.trim();
+  const identityChanged = identityValue !== identityInitial;
+  const identityDraft = identityChanged
+    ? /^https?:\/\//i.test(identityValue)
+      ? { accountId: "", platformHandle: "", profileUrl: identityValue }
+      : { accountId: accountId.trim(), platformHandle: identityValue, profileUrl: "" }
+    : {
+        accountId: accountId.trim(),
+        platformHandle: platformHandle.trim(),
+        profileUrl: profileUrl.trim(),
+      };
+  const draftAccountId = identityDraft.accountId;
+  const draftPlatformHandle = identityDraft.platformHandle;
+  const draftProfileUrl = identityDraft.profileUrl;
   const platformConfig = settings?.platforms.find((item) => item.code === platform);
   const providerOptions = (platformConfig?.providers ?? []).filter(
     (item) => item.enabled,
   );
   const needsHandleResolution =
     (platform === "xhs" || platform === "douyin") &&
-    !accountId.trim() &&
-    !profileUrl.trim() &&
-    Boolean(platformHandle.trim());
+    !draftAccountId &&
+    !draftProfileUrl &&
+    Boolean(draftPlatformHandle);
   const providerTotal = (item: (typeof providerOptions)[number]) =>
     item.user_cost_tokens +
     (needsHandleResolution
@@ -191,6 +239,10 @@ export function LeadSheet({
       : 0);
   const automaticProvider = providerOptions
     .filter((item) => item.ready && item.auto_eligible !== false)
+    .filter(
+      (item) =>
+        !needsHandleResolution || PROVIDER_USER_SEARCH_IDS.has(item.id),
+    )
     .reduce<(typeof providerOptions)[number] | undefined>((best, item) => {
       if (!best) return item;
       return providerTotal(item) < providerTotal(best) ? item : best;
@@ -201,6 +253,12 @@ export function LeadSheet({
     (item) => item.id === effectiveProviderId,
   );
   const providerReady = Boolean(selectedProvider?.ready);
+  const providerSupportsHandleSearch = Boolean(
+    selectedProvider && PROVIDER_USER_SEARCH_IDS.has(selectedProvider.id),
+  );
+  const providerCanResolve =
+    providerReady &&
+    (!needsHandleResolution || providerSupportsHandleSearch);
   const providerCostTokens = selectedProvider?.user_cost_tokens ?? 0;
   const handleSearchCostTokens =
     selectedProvider?.user_search_cost_tokens ?? selectedProvider?.search_cost_tokens ?? 0;
@@ -216,24 +274,15 @@ export function LeadSheet({
       ).toFixed(2)
     : "—";
   const needsUserId =
-    !accountId.trim() &&
-    !profileUrl.trim() &&
-    Boolean(platformHandle.trim()) &&
+    !draftAccountId &&
+    !draftProfileUrl &&
+    Boolean(draftPlatformHandle) &&
     platform !== "xhs" &&
-    platform !== "douyin" &&
-    platform !== "instagram" &&
-    platform !== "zhihu";
+    platform !== "douyin";
   const providerLabel =
     provider === "auto"
       ? `自动（${selectedProvider?.label ?? "未配置"}）`
       : selectedProvider?.label ?? provider;
-
-  useEffect(() => {
-    if (!settings || provider === "auto") return;
-    if (!providerOptions.some((item) => item.id === provider)) {
-      setProvider("auto");
-    }
-  }, [provider, providerOptions, settings]);
 
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
@@ -259,9 +308,9 @@ export function LeadSheet({
       api.updateLead(leadId, {
         platform,
         nickname: nickname.trim(),
-        account_id: accountId.trim(),
-        platform_handle: platformHandle.trim(),
-        profile_url: profileUrl.trim(),
+        account_id: draftAccountId,
+        platform_handle: draftPlatformHandle,
+        profile_url: draftProfileUrl,
         source_round_id: sourceRoundId === "none" ? null : Number(sourceRoundId),
       }),
     onSuccess: async (updated) => {
@@ -300,16 +349,16 @@ export function LeadSheet({
         await api.updateLead(leadId, {
           platform,
           nickname: nickname.trim(),
-          account_id: accountId.trim(),
-          platform_handle: platformHandle.trim(),
-          profile_url: profileUrl.trim(),
+          account_id: draftAccountId,
+          platform_handle: draftPlatformHandle,
+          profile_url: draftProfileUrl,
           source_round_id: sourceRoundId === "none" ? null : Number(sourceRoundId),
         });
       }
       return api.convertLead(leadId, {
-        account_id: accountId.trim(),
-        platform_handle: platformHandle.trim(),
-        profile_url: profileUrl.trim(),
+        account_id: draftAccountId,
+        platform_handle: draftPlatformHandle,
+        profile_url: draftProfileUrl,
         fetch: fetchProfile,
         provider,
         confirm_mismatch: confirmMismatch,
@@ -343,17 +392,17 @@ export function LeadSheet({
         await api.updateLead(leadId, {
           platform,
           nickname: nickname.trim(),
-          account_id: accountId.trim(),
-          platform_handle: platformHandle.trim(),
-          profile_url: profileUrl.trim(),
+          account_id: draftAccountId,
+          platform_handle: draftPlatformHandle,
+          profile_url: draftProfileUrl,
           source_round_id: sourceRoundId === "none" ? null : Number(sourceRoundId),
         });
       }
       return api.verifyLead(leadId, {
         provider,
-        account_id: accountId.trim() || undefined,
-        platform_handle: platformHandle.trim() || undefined,
-        profile_url: profileUrl.trim() || undefined,
+        account_id: draftAccountId || undefined,
+        platform_handle: draftPlatformHandle || undefined,
+        profile_url: draftProfileUrl || undefined,
         apply: options.apply,
         confirm_mismatch: options.confirmMismatch,
       });
@@ -414,14 +463,13 @@ export function LeadSheet({
     (platform !== (lead?.platform || "xhs") ||
       nickname !== (lead?.nickname || "") ||
       accountId !== (lead?.account_id || "") ||
-      platformHandle !== (lead?.platform_handle || "") ||
-      profileUrl !== (lead?.profile_url || "") ||
+      identityText !== identityInitial ||
       sourceRoundId !== (lead?.source_round_id ? String(lead.source_round_id) : "none"));
   dirtyRef.current = dirty;
   useUnsavedGuard(dirty, "有未保存的线索修改，确定离开当前页面？");
 
   const canIdentify = Boolean(
-    accountId.trim() || platformHandle.trim() || profileUrl.trim(),
+    draftAccountId || draftPlatformHandle || draftProfileUrl,
   );
   const hasRounds = Boolean(
     lead &&
@@ -478,7 +526,7 @@ export function LeadSheet({
     return !canCollect && value === "round_account_id" ? "自动匹配" : label;
   })();
 
-  const profileHref = assumeHttpUrl(profileUrl);
+  const profileHref = assumeHttpUrl(draftProfileUrl);
   const verifiedProfileHref = verifyResult?.resolved_profile_url
     ? assumeHttpUrl(verifyResult.resolved_profile_url)
     : null;
@@ -499,8 +547,10 @@ export function LeadSheet({
               ? "填写平台账号、用户 ID 或主页 URL 后可转为达人"
               : canCollect && !hasRounds
                 ? "该线索没有关联轮次，无法转为达人"
-                : canCollect && fetchProfile && !providerReady
-                  ? "当前平台没有可用的采集服务商，请先在设置中配置"
+                : canCollect && fetchProfile && !providerCanResolve
+                  ? needsHandleResolution && !providerSupportsHandleSearch
+                    ? "当前服务商不支持账号搜索，请选择 EveryInfra 或填写用户 ID / 主页链接"
+                    : "当前平台没有可用的采集服务商，请先在设置中配置"
                   : matched
                     ? canCollect
                       ? "已关联达人，转换默认复用达人库资料"
@@ -516,10 +566,10 @@ export function LeadSheet({
               ? `将按已关联账号刷新达人资料后再转换，服务商：${providerLabel}，预计 ${providerTotalCostTokens} token（约 ${providerCostCny} 元）。转换后线索资料将不可再编辑。`
               : "达人资料已在达人库中，转换不会产生接口调用费用。转换后线索资料将不可再编辑。"
             : `将按${
-                accountId.trim()
-                  ? `用户 ID「${accountId.trim()}」`
-                  : platformHandle.trim()
-                    ? `平台账号「${platformHandle.trim()}」`
+                draftAccountId
+                  ? `用户 ID「${draftAccountId}」`
+                  : draftPlatformHandle
+                    ? `平台账号「${draftPlatformHandle}」`
                     : "主页 URL"
               }抓取并校验账号，服务商：${providerLabel}，预计 ${providerTotalCostTokens} token（约 ${providerCostCny} 元）。如抓取结果与账号不一致，会再次请你确认。`,
           action: "确认转换",
@@ -569,7 +619,92 @@ export function LeadSheet({
                 </Button>
               </div>
             ) : (
-              <div className="space-y-5">
+              <>
+              {locked ? (
+                <div className="space-y-4">
+                  <section className="space-y-3 rounded-lg border p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <h3 className="text-sm font-semibold">已转为达人</h3>
+                        <p className="truncate text-sm">
+                          {lead.matched_creator?.nickname || lead.nickname || "—"}
+                          <span className="ml-2 font-mono text-xs text-muted-foreground">
+                            {lead.converted_user_id || lead.account_id || "—"}
+                          </span>
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          转换时间：
+                          {lead.converted_at ? fmtDateTime(lead.converted_at) : "—"}
+                          {lead.source_round_name ? ` · 来源轮次：${lead.source_round_name}` : ""}
+                        </p>
+                      </div>
+                      {creatorHref ? (
+                        <Button asChild size="sm">
+                          <Link to={creatorHref}>查看达人</Link>
+                        </Button>
+                      ) : null}
+                    </div>
+                  </section>
+                  <dl className="grid gap-x-6 gap-y-3 rounded-lg border p-4 text-sm sm:grid-cols-2">
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">平台</dt>
+                      <dd className="truncate">{lead.platform_label || lead.platform}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">平台账号</dt>
+                      <dd className="truncate">{lead.platform_handle || "—"}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">平台用户 ID</dt>
+                      <dd className="truncate font-mono text-xs">{lead.converted_user_id || lead.account_id || "—"}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">主页 URL</dt>
+                      <dd className="truncate">
+                        {assumeHttpUrl(lead.profile_url) ? (
+                          <a
+                            href={assumeHttpUrl(lead.profile_url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-primary underline-offset-4 hover:underline"
+                          >
+                            {lead.profile_url}
+                          </a>
+                        ) : (
+                          "—"
+                        )}
+                      </dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">负责人</dt>
+                      <dd className="truncate">{lead.owner_username || "未分配"}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">来源</dt>
+                      <dd className="truncate">{lead.source_label || lead.source}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">来源轮次</dt>
+                      <dd className="truncate">{lead.source_round_name || lead.source_round_id || "—"}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">创建时间</dt>
+                      <dd className="truncate">{lead.created_at ? fmtDateTime(lead.created_at) : "—"}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-xs text-muted-foreground">更新时间</dt>
+                      <dd className="truncate">{lead.updated_at ? fmtDateTime(lead.updated_at) : "—"}</dd>
+                    </div>
+                    {lead.raw_title && lead.raw_title !== lead.nickname ? (
+                      <div className="min-w-0 sm:col-span-2">
+                        <dt className="text-xs text-muted-foreground">原始标题</dt>
+                        <dd className="break-words">{lead.raw_title}</dd>
+                      </div>
+                    ) : null}
+                  </dl>
+                </div>
+              ) : null}
+              <div className={locked ? "hidden" : "space-y-5"}>
                 <form
                   id="lead-form"
                   className="grid gap-4 sm:grid-cols-2"
@@ -590,7 +725,15 @@ export function LeadSheet({
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="lead-platform">平台</Label>
-                    <Select value={platform} onValueChange={setPlatform} disabled={!editable}>
+                    <Select
+                      value={platform}
+                      onValueChange={(value) => {
+                        setPlatform(value);
+                        setProvider(defaultProviderFor(value, accountId, profileUrl));
+                        setVerifyResult(null);
+                      }}
+                      disabled={!editable}
+                    >
                       <SelectTrigger id="lead-platform" className="w-full">
                         <SelectValue />
                       </SelectTrigger>
@@ -603,37 +746,19 @@ export function LeadSheet({
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="lead-handle">平台账号</Label>
-                    <Input
-                      id="lead-handle"
-                      value={platformHandle}
-                      disabled={!editable}
-                      onChange={(event) => setPlatformHandle(event.target.value)}
-                      placeholder="小红书号 / 微博号 / 抖音号等"
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="lead-account">平台用户 ID</Label>
-                    <Input
-                      id="lead-account"
-                      value={accountId}
-                      disabled={!editable}
-                      onChange={(event) => setAccountId(event.target.value)}
-                      placeholder="采集接口使用的内部 ID，可校验后自动获取"
-                      autoComplete="off"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="lead-url">主页 URL</Label>
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="lead-identity">平台账号 / 主页链接</Label>
                     <div className="relative">
                       <Input
-                        id="lead-url"
-                        value={profileUrl}
+                        id="lead-identity"
+                        value={identityText}
                         disabled={!editable}
-                        onChange={(event) => setProfileUrl(event.target.value)}
-                        placeholder="https://…"
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setIdentityText(value);
+                          if (value.trim() !== identityInitial) setAccountId("");
+                        }}
+                        placeholder="小红书号、抖音号或主页链接"
                         className="pr-9"
                         autoComplete="off"
                       />
@@ -650,92 +775,66 @@ export function LeadSheet({
                         </a>
                       ) : null}
                     </div>
-                  </div>
-                  {canCollect ? (
-                    <div className="space-y-2 sm:col-span-2">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <Label htmlFor="lead-provider">采集服务商</Label>
-                        <span className="text-xs text-muted-foreground">
-                          {selectedProvider
-                            ? `${providerTotalCostTokens} token / 约 ${providerCostCny} 元${needsHandleResolution ? " 起（含搜索解析）" : ""}`
-                            : "当前平台没有可用服务商"}
-                        </span>
+                    <details className="rounded-md border bg-muted/20 px-3 py-2">
+                      <summary className="cursor-pointer text-xs text-muted-foreground">
+                        高级：手动填写平台用户 ID
+                      </summary>
+                      <div className="mt-2 space-y-2">
+                        <Label htmlFor="lead-account">平台用户 ID</Label>
+                        <Input
+                          id="lead-account"
+                          value={accountId}
+                          disabled={!editable}
+                          onChange={(event) => setAccountId(event.target.value)}
+                          placeholder="采集接口使用的内部 ID，可校验后自动获取"
+                          autoComplete="off"
+                        />
                       </div>
-                      <Select
-                        value={provider}
-                        onValueChange={setProvider}
-                        disabled={!editable || busy || providerOptions.length === 0}
-                      >
-                        <SelectTrigger id="lead-provider" className="w-full">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="auto">
-                            自动选择最便宜（{automaticProvider?.label ?? "未配置"}）
-                          </SelectItem>
-                          {providerOptions.map((item) => (
-                            <SelectItem
-                              key={item.id}
-                              value={item.id}
-                              disabled={!item.ready}
-                            >
-                              {item.label}
-                              {item.ready ? "" : "（未配置）"} ·{" "}
-                              {item.user_cost_tokens} token/次
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      {!providerReady ? (
-                        <p className="text-xs text-destructive">
-                          当前没有可用服务商，请先在设置中配置；关闭“抓取最新资料”可使用本地达人资料。
-                        </p>
-                      ) : null}
-                      {needsHandleResolution ? (
-                        <p className="text-xs text-amber-600">
-                          当前只有平台账号：校验会先搜索解析用户 ID，额外产生一次搜索费用（约{" "}
-                          {handleSearchCostTokens} token）。如果已有主页 URL 或平台用户 ID，
-                          直接填写可跳过搜索。
-                        </p>
-                      ) : null}
-                      {needsUserId ? (
-                        <p className="text-xs text-amber-600">
-                          该平台账号不能直接作为接口用户 ID，请填写主页 URL 或平台用户 ID 后再校验。
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
+                    </details>
+                  </div>
                   {canCollect ? (
                     <div className="space-y-2 border px-3 py-2 sm:col-span-2">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0">
-                          <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
-                            账号校验
-                            <Badge variant="secondary" className="font-normal">
-                              {lead.identity_status_label || IDENTITY_STATUS_LABELS[lead.identity_status] || lead.identity_status}
-                            </Badge>
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {lead.identity_checked_at
-                              ? `最近校验 ${fmtDateTime(lead.identity_checked_at)}`
-                              : "尚未校验；校验通过后会自动保存，不一致时需要确认。"}
-                            {lead.identity_note ? ` · ${lead.identity_note}` : ""}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            校验只确认身份；直接“转为达人”会在一次抓取中完成校验和补全。
-                          </p>
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <span className="text-sm font-medium">账号校验</span>
+                          <Badge variant="secondary" className="font-normal">
+                            {lead.identity_status_label || IDENTITY_STATUS_LABELS[lead.identity_status] || lead.identity_status}
+                          </Badge>
+                          <Select value={provider} onValueChange={setProvider}>
+                            <SelectTrigger
+                              className="h-7 w-[172px] text-xs"
+                              aria-label="服务商"
+                            >
+                              <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="auto">
+                                自动（{automaticProvider?.label ?? "无可用"}）
+                              </SelectItem>
+                              {providerOptions.map((item) => (
+                                <SelectItem
+                                  key={item.id}
+                                  value={item.id}
+                                  disabled={!item.ready}
+                                >
+                                  {item.label}
+                                  {item.ready ? "" : "（未配置）"}
+                                </SelectItem>
+                              ))}
+                            </SelectContent>
+                          </Select>
+                          <span className="text-xs text-muted-foreground">
+                            {selectedProvider
+                              ? `约 ${providerTotalCostTokens} token${needsHandleResolution ? "（含搜索解析）" : ""}`
+                              : "未配置服务商"}
+                          </span>
                         </div>
                         <Button
                           type="button"
                           variant="outline"
                           size="sm"
                           onClick={() => verifyMutation.mutate({ apply: true })}
-                          disabled={!canIdentify || !providerReady || busy || !editable}
-                          title={
-                            !providerReady
-                              ? "请先选择可用的采集服务商"
-                              : undefined
-                          }
+                          disabled={!canIdentify || !providerCanResolve || busy || !editable}
                         >
                           {verifyMutation.isPending ? (
                             <LoaderCircle className="animate-spin" />
@@ -743,6 +842,24 @@ export function LeadSheet({
                           校验账号
                         </Button>
                       </div>
+                      {!providerReady ? (
+                        <p className="text-xs text-destructive">
+                          当前没有可用服务商，请先在设置中配置。
+                        </p>
+                      ) : null}
+                      {providerReady &&
+                      needsHandleResolution &&
+                      !providerSupportsHandleSearch ? (
+                        <p className="text-xs text-amber-600">
+                          {selectedProvider?.label} 不支持按平台账号搜索，请选择
+                          EveryInfra，或在高级中填写平台用户 ID / 主页链接。
+                        </p>
+                      ) : null}
+                      {needsUserId ? (
+                        <p className="text-xs text-amber-600">
+                          该平台账号不能直接作为接口用户 ID，请填写主页链接或用户 ID。
+                        </p>
+                      ) : null}
                       {verifyResult ? (
                         <div className="space-y-1.5 border-t pt-2 text-xs">
                           <div className="flex flex-wrap items-center gap-2">
@@ -755,27 +872,12 @@ export function LeadSheet({
                             <span className="text-muted-foreground">
                               {IDENTITY_CONFIDENCE_LABELS[verifyResult.confidence] || verifyResult.confidence || "—"}
                               {verifyResult.provider ? ` · ${verifyResult.provider}` : ""}
-                              {verifyResult.resolution === "search" ? " · 搜索结果解析" : ""}
                               {verifyResult.cost
                                 ? ` · ${verifyResult.cost} token`
                                 : verifyResult.estimated_cost
-                                  ? ` · 未计费（预估 ${verifyResult.estimated_cost} token）`
+                                  ? ` · 预估 ${verifyResult.estimated_cost} token`
                                   : ""}
-                              {verifyResult.attempts > 1 ? ` · ${verifyResult.attempts} 次尝试` : ""}
                             </span>
-                          </div>
-                          <p className="break-words">
-                            请求：{verifyResult.requested_user_id || verifyResult.requested_handle || verifyResult.requested_profile_url || "—"}
-                          </p>
-                          <p className="break-words">
-                            结果：{verifyResult.resolved_nickname || "—"}
-                            {verifyResult.resolved_user_id ? ` · ${verifyResult.resolved_user_id}` : ""}
-                            {verifyResult.resolved_handle ? ` · ${verifyResult.resolved_handle}` : ""}
-                          </p>
-                          {verifyResult.note ? (
-                            <p className="text-muted-foreground">{verifyResult.note}</p>
-                          ) : null}
-                          <div className="flex flex-wrap items-center gap-2">
                             {verifiedProfileHref ? (
                               <a
                                 href={verifiedProfileHref}
@@ -783,53 +885,58 @@ export function LeadSheet({
                                 rel="noreferrer"
                                 className="text-primary underline-offset-4 hover:underline"
                               >
-                                打开抓取到的主页
+                                主页
                               </a>
                             ) : null}
                             {verifyResult.applied ? (
                               <span className="text-muted-foreground">已保存</span>
-                            ) : verifyResult.status === "verified" || verifyResult.status === "mismatch" ? (
+                            ) : verifyResult.status === "mismatch" ? (
                               <Button
                                 type="button"
                                 size="sm"
-                                variant={verifyResult.status === "mismatch" ? "destructive" : "outline"}
+                                variant="destructive"
                                 disabled={busy}
                                 onClick={() =>
                                   verifyMutation.mutate({
                                     apply: true,
-                                    confirmMismatch: verifyResult.status === "mismatch",
+                                    confirmMismatch: true,
                                   })
                                 }
                               >
-                                {verifyMutation.isPending ? (
-                                  <LoaderCircle className="animate-spin" />
-                                ) : null}
-                                {verifyResult.status === "mismatch" ? "确认采用并保存" : "采用并保存"}
+                                确认采用并保存
                               </Button>
                             ) : null}
                           </div>
+                          <details open={verifyResult.status !== "verified"}>
+                            <summary className="cursor-pointer text-muted-foreground">
+                              查看详情
+                            </summary>
+                            <div className="mt-1 space-y-1">
+                              <p className="break-words">
+                                请求：{verifyResult.requested_user_id || verifyResult.requested_handle || verifyResult.requested_profile_url || "—"}
+                              </p>
+                              <p className="break-words">
+                                结果：{verifyResult.resolved_nickname || "—"}
+                                {verifyResult.resolved_user_id ? ` · ${verifyResult.resolved_user_id}` : ""}
+                                {verifyResult.resolved_handle ? ` · ${verifyResult.resolved_handle}` : ""}
+                              </p>
+                              {verifyResult.note ? (
+                                <p className="text-muted-foreground">{verifyResult.note}</p>
+                              ) : null}
+                            </div>
+                          </details>
                         </div>
                       ) : null}
                     </div>
                   ) : null}
-                  {canCollect ? (
-                    <div className="flex items-center justify-between gap-4 border px-3 py-2 sm:col-span-2">
-                      <div>
-                        <Label htmlFor="lead-fetch-profile">转换时抓取最新资料</Label>
-                        <p className="text-xs text-muted-foreground">
-                          {lead.matched_creator
-                            ? "本地已有关联达人资料，可关闭以避免重复计费。"
-                            : "本地没有关联达人资料，转换时必须抓取。"}
-                        </p>
-                      </div>
-                      <Switch
-                        id="lead-fetch-profile"
-                        checked={fetchProfile}
-                        onCheckedChange={setFetchProfile}
-                        disabled={!editable || !lead.matched_creator}
-                      />
-                    </div>
-                  ) : null}
+                  <details className="rounded-md border bg-muted/20 px-3 py-2 sm:col-span-2">
+                    <summary className="cursor-pointer text-xs text-muted-foreground">
+                      归属与状态：{lead.owner_username || "未分配"} ·{" "}
+                      {statuses.find((item) => item.code === lead.status)?.label ||
+                        lead.status_label ||
+                        lead.status}
+                    </summary>
+                    <div className="mt-2 grid gap-4 sm:grid-cols-2">
                   {canCollect ? (
                     <div className="space-y-2">
                       <Label htmlFor="lead-source-round">来源轮次</Label>
@@ -895,6 +1002,8 @@ export function LeadSheet({
                       </SelectContent>
                     </Select>
                   </div>
+                    </div>
+                  </details>
                 </form>
 
                 {!locked && matched ? (
@@ -949,7 +1058,9 @@ export function LeadSheet({
                   </section>
                 ) : null}
 
-                <dl className="grid gap-x-6 gap-y-3 border-t pt-4 text-sm sm:grid-cols-2">
+                <details className="border-t pt-4">
+                  <summary className="cursor-pointer text-sm font-semibold">更多信息</summary>
+                  <dl className="mt-3 grid gap-x-6 gap-y-3 text-sm sm:grid-cols-2">
                   <div className="min-w-0">
                     <dt className="text-xs text-muted-foreground">来源</dt>
                     <dd className="truncate">{lead.source_label || lead.source}</dd>
@@ -986,9 +1097,16 @@ export function LeadSheet({
                       </dd>
                     </div>
                   ) : null}
-                </dl>
-                {lead.attempts.length > 0 ? (
-                  <section className="space-y-2 border-t pt-4">
+                  </dl>
+                </details>
+                {lead.attempts.length > 0 || lead.identity_events.length > 0 ? (
+                  <details className="border-t pt-4">
+                    <summary className="cursor-pointer text-sm font-semibold">
+                      操作历史（{lead.attempts.length + lead.identity_events.length}）
+                    </summary>
+                    <div className="mt-3 space-y-4">
+                    {lead.attempts.length > 0 ? (
+                  <section className="space-y-2">
                     <h3 className="text-sm font-semibold">匹配与校验尝试</h3>
                     <div className="divide-y border-y text-sm">
                       {lead.attempts.slice(0, 6).map((attempt) => (
@@ -1058,9 +1176,9 @@ export function LeadSheet({
                       ))}
                     </div>
                   </section>
-                ) : null}
-                {lead.identity_events.length > 0 ? (
-                  <section className="space-y-2 border-t pt-4">
+                    ) : null}
+                    {lead.identity_events.length > 0 ? (
+                  <section className="space-y-2">
                     <h3 className="text-sm font-semibold">账号变更记录</h3>
                     <div className="divide-y border-y text-sm">
                       {lead.identity_events.slice(0, 6).map((event) => (
@@ -1094,11 +1212,16 @@ export function LeadSheet({
                       ))}
                     </div>
                   </section>
+                    ) : null}
+                    </div>
+                  </details>
                 ) : null}
               </div>
+              </>
             )}
           </div>
 
+          {!locked ? (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t bg-muted/40 px-5 py-3">
             <p className={`text-xs ${dirty ? "text-amber-600" : "text-muted-foreground"}`}>
               {footerHint}
@@ -1147,15 +1270,17 @@ export function LeadSheet({
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                  <Button
-                    type="submit"
-                    form="lead-form"
-                    variant="outline"
-                    disabled={!dirty || saveMutation.isPending || convertMutation.isPending}
-                  >
-                    {saveMutation.isPending ? <LoaderCircle className="animate-spin" /> : null}
-                    保存资料
-                  </Button>
+                  {dirty || saveMutation.isPending ? (
+                    <Button
+                      type="submit"
+                      form="lead-form"
+                      variant="outline"
+                      disabled={!dirty || saveMutation.isPending || convertMutation.isPending}
+                    >
+                      {saveMutation.isPending ? <LoaderCircle className="animate-spin" /> : null}
+                      保存资料
+                    </Button>
+                  ) : null}
                   {canCollect ? (
                     <Button
                       onClick={() => setConfirmAction("convert")}
@@ -1163,7 +1288,7 @@ export function LeadSheet({
                         !canIdentify ||
                         !hasRounds ||
                         !convertibleStatus ||
-                        (fetchProfile && !providerReady) ||
+                        (fetchProfile && !providerCanResolve) ||
                         busy ||
                         !lead
                       }
@@ -1174,8 +1299,10 @@ export function LeadSheet({
                             ? "该线索没有关联轮次，无法转为达人"
                             : !convertibleStatus
                               ? "仅待核实/核实中的线索可以转换"
-                              : fetchProfile && !providerReady
-                                ? "当前没有可用的采集服务商，请先选择或配置"
+                              : fetchProfile && !providerCanResolve
+                                ? needsHandleResolution && !providerSupportsHandleSearch
+                                  ? "当前服务商不支持账号搜索，请选择 EveryInfra 或填写用户 ID / 主页链接"
+                                  : "当前没有可用的采集服务商，请先选择或配置"
                                 : undefined
                       }
                     >
@@ -1187,6 +1314,7 @@ export function LeadSheet({
               )}
             </div>
           </div>
+          ) : null}
         </DialogContent>
       </Dialog>
 

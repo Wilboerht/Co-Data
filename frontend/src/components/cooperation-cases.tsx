@@ -48,6 +48,15 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { CooperationStatusBadge } from "@/components/cooperation-status-badge";
 
+const WORK_PLATFORM_OPTIONS = [
+  { value: "xhs", label: "小红书" },
+  { value: "douyin", label: "抖音" },
+] as const;
+
+function workPlatformLabel(value: string | null | undefined): string {
+  return WORK_PLATFORM_OPTIONS.find((item) => item.value === value)?.label ?? "未填平台";
+}
+
 const ATTACHMENT_CATEGORIES = [
   { value: "contract", label: "合同/协议" },
   { value: "quote", label: "报价/沟通" },
@@ -975,14 +984,24 @@ function CaseDetail({
                 placeholder="作品标题（可选）"
                 className="text-xs"
               />
-              <Input
-                value={work.platform}
-                onChange={(event) =>
-                  setWork({ ...work, platform: event.target.value })
+              <Select
+                value={work.platform || "none"}
+                onValueChange={(value) =>
+                  setWork({ ...work, platform: value === "none" ? "" : value })
                 }
-                placeholder="平台（可选）"
-                className="text-xs"
-              />
+              >
+                <SelectTrigger className="text-xs">
+                  <SelectValue placeholder="平台（可选）" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">未指定</SelectItem>
+                  {WORK_PLATFORM_OPTIONS.map((item) => (
+                    <SelectItem key={item.value} value={item.value}>
+                      {item.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <Input
                 value={work.published_at}
                 onChange={(event) =>
@@ -1039,7 +1058,7 @@ function CaseDetail({
                       <span>{workItem.title || workItem.url}</span>
                     )}
                     <p className="mt-0.5 text-muted-foreground">
-                      {workItem.platform || "未填平台"}
+                      {workPlatformLabel(workItem.platform)}
                       {workItem.published_at ? ` · ${workItem.published_at}` : ""}
                       {workItem.note ? ` · ${workItem.note}` : ""}
                     </p>
@@ -1148,7 +1167,9 @@ function WorkEditDialog({
   onDone: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState<WorkDraft>({
-    platform: work.platform || "",
+    platform: WORK_PLATFORM_OPTIONS.some((item) => item.value === work.platform)
+      ? work.platform
+      : "",
     url: work.url || "",
     title: work.title || "",
     published_at: work.published_at || "",
@@ -1198,13 +1219,24 @@ function WorkEditDialog({
           </div>
           <div className="space-y-1">
             <Label htmlFor="cooperation-work-edit-platform">平台</Label>
-            <Input
-              id="cooperation-work-edit-platform"
-              value={draft.platform}
-              onChange={(event) =>
-                setDraft({ ...draft, platform: event.target.value })
+            <Select
+              value={draft.platform || "none"}
+              onValueChange={(value) =>
+                setDraft({ ...draft, platform: value === "none" ? "" : value })
               }
-            />
+            >
+              <SelectTrigger id="cooperation-work-edit-platform">
+                <SelectValue placeholder="平台" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">未指定</SelectItem>
+                {WORK_PLATFORM_OPTIONS.map((item) => (
+                  <SelectItem key={item.value} value={item.value}>
+                    {item.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-1">
             <Label htmlFor="cooperation-work-edit-published">发布时间</Label>
@@ -1585,19 +1617,30 @@ function CompletionDialog({
                       }
                       placeholder="作品标题"
                     />
-                    <Input
-                      value={item.platform}
-                      onChange={(event) =>
+                    <Select
+                      value={item.platform || "none"}
+                      onValueChange={(value) =>
                         setWorks((current) =>
                           current.map((row, rowIndex) =>
                             rowIndex === index
-                              ? { ...row, platform: event.target.value }
+                              ? { ...row, platform: value === "none" ? "" : value }
                               : row,
                           ),
                         )
                       }
-                      placeholder="平台"
-                    />
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="平台" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="none">未指定</SelectItem>
+                        {WORK_PLATFORM_OPTIONS.map((option) => (
+                          <SelectItem key={option.value} value={option.value}>
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                     <Input
                       value={item.published_at}
                       onChange={(event) =>

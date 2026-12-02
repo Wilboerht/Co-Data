@@ -399,6 +399,8 @@ class EmailAccountsMixin:
             ).fetchone()
             if not row:
                 return None
+            if not is_visible_platform(row["platform"]):
+                return None
             self._conn.execute(
                 "DELETE FROM creator_emails WHERE id = ?", (int(email_id),)
             )
@@ -421,6 +423,8 @@ class EmailAccountsMixin:
                 "SELECT * FROM creator_emails WHERE id = ?", (int(email_id),)
             ).fetchone()
             if not row:
+                return None
+            if not is_visible_platform(row["platform"]):
                 return None
             self._conn.execute(
                 "UPDATE creator_emails SET is_primary = 0 WHERE platform = ? AND user_id = ?",

@@ -24,6 +24,7 @@ from ..common import (
     encrypt_secret,
     get_db,
     get_smtp_credential,
+    is_visible_platform,
     key_fingerprint,
     require_email_sender,
     test_smtp,
@@ -277,6 +278,8 @@ def list_creator_emails(
     actor: dict[str, Any] = Depends(require_email_sender),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
+    if not is_visible_platform(platform):
+        raise HTTPException(404, "达人不存在")
     return {"items": db.creator_emails(platform, user_id)}
 
 @router.post("/api/creators/{platform}/{user_id}/emails")
@@ -288,6 +291,8 @@ def add_creator_email(
     actor: dict[str, Any] = Depends(require_email_sender),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
+    if not is_visible_platform(platform):
+        raise HTTPException(404, "达人不存在")
     try:
         item = db.add_creator_email(
             platform,

@@ -59,14 +59,18 @@ class EmailOutboxMixin:
             params.append(int(round_id))
         conditions.extend(
             [
+                platform_scope("c.platform"),
                 f"({adopted_expr} OR e.email IS NOT NULL)",
                 "(COALESCE(NULLIF(TRIM(c.cooperation_status), ''), 'not_contacted') "
                 "= 'not_contacted' OR s.recipient_id IS NOT NULL)",
             ]
         )
         if platform:
-            conditions.append("c.platform = ?")
-            params.append(platform)
+            if is_visible_platform(platform):
+                conditions.append("c.platform = ?")
+                params.append(platform)
+            else:
+                conditions.append("1 = 0")
         query = search.strip()
         if query:
             like = f"%{query}%"

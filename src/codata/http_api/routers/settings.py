@@ -16,6 +16,7 @@ from ..common import (
     LEAD_STATUS_DEFS,
     PLATFORM_LABELS,
     PlatformConfigError,
+    VISIBLE_PLATFORM_CODES,
     ProviderTokenRequest,
     Request,
     RnoteTokenRequest,
@@ -60,7 +61,9 @@ def api_meta() -> dict[str, Any]:
             {"code": code, "label": LEAD_SOURCE_LABELS[code]} for code in LEAD_SOURCE_CODES
         ],
         "platforms": [
-            {"code": code, "label": label} for code, label in PLATFORM_LABELS.items()
+            {"code": code, "label": label}
+            for code, label in PLATFORM_LABELS.items()
+            if code in VISIBLE_PLATFORM_CODES
         ],
     }
 

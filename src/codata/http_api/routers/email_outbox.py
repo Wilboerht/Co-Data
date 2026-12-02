@@ -21,6 +21,7 @@ from ..common import (
     _validate_email_template,
     datetime,
     get_db,
+    is_visible_platform,
     json,
     require_email_sender,
     settings,
@@ -42,8 +43,12 @@ def email_outbox(
     actor: dict[str, Any] = Depends(require_email_sender),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if round_id is not None and not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    if round_id is not None:
+        round_row = db.get_round(round_id)
+        if not round_row or not is_visible_platform(round_row.get("platform")):
+            raise HTTPException(404, "轮次不存在")
+    if platform and not is_visible_platform(platform):
+        raise HTTPException(400, "邮件库仅支持小红书和抖音")
     if owner not in {"", "all", "unassigned"} and not owner.isdigit():
         raise HTTPException(400, "负责人筛选无效")
     result = db.email_outbox(
@@ -79,6 +84,8 @@ def send_email_outbox(
     if str(account.get("auth_error") or "").strip():
         raise HTTPException(400, "发件账号认证失败，请先更新密码并测试")
     _enforce_action_limit(f"email-outbox-send:{actor['id']}")
+    if any(not is_visible_platform(item.platform) for item in payload.recipients):
+        raise HTTPException(400, "邮件发送仅支持小红书和抖音")
     if not settings.public_url:
         raise HTTPException(
             400,
@@ -148,7 +155,7 @@ def retry_outbox_recipient(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     recipient = db.email_recipient(recipient_id)
-    if not recipient:
+    if not recipient or not is_visible_platform(recipient.get("creator_platform")):
         raise HTTPException(404, "收件人不存在")
     if not _campaign_for_actor(db, int(recipient["campaign_id"]), actor):
         raise HTTPException(404, "收件人不存在")
@@ -177,7 +184,7 @@ def resolve_outbox_unknown(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     recipient = db.email_recipient(recipient_id)
-    if not recipient:
+    if not recipient or not is_visible_platform(recipient.get("creator_platform")):
         raise HTTPException(404, "收件人不存在")
     if not _campaign_for_actor(db, int(recipient["campaign_id"]), actor):
         raise HTTPException(404, "收件人不存在")
@@ -207,7 +214,7 @@ def cancel_outbox_recipient(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     recipient = db.email_recipient(recipient_id)
-    if not recipient:
+    if not recipient or not is_visible_platform(recipient.get("creator_platform")):
         raise HTTPException(404, "收件人不存在")
     if not _campaign_for_actor(db, int(recipient["campaign_id"]), actor):
         raise HTTPException(404, "收件人不存在")

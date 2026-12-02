@@ -25,6 +25,7 @@ from ..common import (
     _validated_status,
     _validated_statuses,
     get_db,
+    is_visible_platform,
     normalize_status,
     require_user,
     sqlite3,
@@ -58,8 +59,12 @@ def list_all_creators(
     page_size: int = Query(50, ge=1, le=200),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if round_id is not None and not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    if round_id is not None:
+        round_row = db.get_round(round_id)
+        if not round_row or not is_visible_platform(round_row.get("platform")):
+            raise HTTPException(404, "轮次不存在")
+    if platform and not is_visible_platform(platform):
+        raise HTTPException(400, "达人库仅支持小红书和抖音")
     filters = _all_creator_filters(
         status, tier, direction, source, cooperation, cooperation_stale_days
     )
@@ -95,8 +100,12 @@ def all_creator_facets(
     platform: str | None = None,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if round_id is not None and not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    if round_id is not None:
+        round_row = db.get_round(round_id)
+        if not round_row or not is_visible_platform(round_row.get("platform")):
+            raise HTTPException(404, "轮次不存在")
+    if platform and not is_visible_platform(platform):
+        raise HTTPException(400, "达人库仅支持小红书和抖音")
     return db.creator_facets(round_id, platform=platform)
 
 @router.get("/api/rounds/{round_id}/creators")
@@ -124,8 +133,11 @@ def list_creators(
     page_size: int = Query(50, ge=1, le=200),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if not db.get_round(round_id):
+    round_row = db.get_round(round_id)
+    if not round_row or not is_visible_platform(round_row.get("platform")):
         raise HTTPException(404, "轮次不存在")
+    if platform and not is_visible_platform(platform):
+        raise HTTPException(400, "达人库仅支持小红书和抖音")
     actor = require_user(http_request)
     result = db.query_creators(
         round_id,
@@ -267,8 +279,11 @@ def batch_update(
     http_request: Request,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if not db.get_round(round_id):
+    round_row = db.get_round(round_id)
+    if not round_row or not is_visible_platform(round_row.get("platform")):
         raise HTTPException(404, "轮次不存在")
+    if any(not is_visible_platform(item.platform) for item in request.items):
+        raise HTTPException(400, "达人库仅支持小红书和抖音")
     actor = require_user(http_request)
     if request.set_owner and actor.get("role") != "admin":
         raise HTTPException(403, "只有管理员可以批量调整跟进人")
@@ -493,8 +508,11 @@ def batch_claim_creators(
     http_request: Request,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if not db.get_round(round_id):
+    round_row = db.get_round(round_id)
+    if not round_row or not is_visible_platform(round_row.get("platform")):
         raise HTTPException(404, "轮次不存在")
+    if any(not is_visible_platform(item.platform) for item in request.items):
+        raise HTTPException(400, "达人库仅支持小红书和抖音")
     actor = require_user(http_request)
     result = db.claim_creators(
         round_id,

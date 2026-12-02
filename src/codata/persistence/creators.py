@@ -376,6 +376,8 @@ class CreatorsMixin:
             )
 
     def get_creator(self, platform: str, user_id: str) -> dict[str, Any] | None:
+        if not is_visible_platform(platform):
+            return None
         row = self._conn.execute(
             "SELECT * FROM creators WHERE platform = ? AND user_id = ?", (platform, user_id)
         ).fetchone()
@@ -535,14 +537,19 @@ class CreatorsMixin:
     def _creator_owner_row(
         self, round_id: int, platform: str, user_id: str
     ) -> sqlite3.Row | None:
+        if not is_visible_platform(platform):
+            return None
+        scope = platform_scope("r.platform")
         return self._conn.execute(
-            """
+            f"""
             SELECT c.follow_up_user_id AS owner_user_id, c.followed_at AS claimed_at,
                    COALESCE(u.username, '') AS owner_username
             FROM creator_rounds cr
+            JOIN rounds r ON r.id = cr.round_id
             LEFT JOIN creators c ON c.platform = cr.platform AND c.user_id = cr.user_id
             LEFT JOIN users u ON u.id = c.follow_up_user_id
             WHERE cr.round_id = ? AND cr.platform = ? AND cr.user_id = ?
+              AND {scope}
             """,
             (round_id, platform, user_id),
         ).fetchone()
@@ -683,11 +690,14 @@ class CreatorsMixin:
         platform: str | None = None,
         user_id: str | None = None,
     ) -> list[dict[str, Any]]:
-        conditions = ["cr.round_id = ?"]
+        conditions = ["cr.round_id = ?", platform_scope("cr.platform")]
         params: list[Any] = [round_id]
         if platform:
-            conditions.append("cr.platform = ?")
-            params.append(platform)
+            if is_visible_platform(platform):
+                conditions.append("cr.platform = ?")
+                params.append(platform)
+            else:
+                conditions.append("1 = 0")
         if user_id:
             conditions.append("cr.user_id = ?")
             params.append(user_id)
@@ -741,11 +751,18 @@ class CreatorsMixin:
         action_actor_id: int | None = None,
         action_include_others: bool = False,
     ) -> tuple[str, list[Any]]:
-        conditions = ["cr.rn = 1"] if round_id is None else ["cr.round_id = ?"]
+        conditions = (
+            ["cr.rn = 1", platform_scope("cr.platform")]
+            if round_id is None
+            else ["cr.round_id = ?", platform_scope("cr.platform")]
+        )
         params: list[Any] = [] if round_id is None else [round_id]
         if platform:
-            conditions.append("cr.platform = ?")
-            params.append(platform)
+            if is_visible_platform(platform):
+                conditions.append("cr.platform = ?")
+                params.append(platform)
+            else:
+                conditions.append("1 = 0")
         if owner == "unassigned":
             conditions.append("c.follow_up_user_id IS NULL")
         elif owner and str(owner).isdigit():
@@ -1148,17 +1165,25 @@ class CreatorsMixin:
 
     def creator_facets(self, round_id: int | None, platform: str | None = None) -> dict[str, Any]:
         from_sql = ALL_ROUNDS_FROM_SQL if round_id is None else CREATOR_FROM_SQL
-        base_condition = "cr.rn = 1" if round_id is None else "cr.round_id = ?"
+        base_condition = (
+            f"cr.rn = 1 AND {platform_scope('cr.platform')}"
+            if round_id is None
+            else f"cr.round_id = ? AND {platform_scope('cr.platform')}"
+        )
         base_params: list[Any] = [] if round_id is None else [round_id]
         platform_rows = self._conn.execute(
             f"SELECT cr.platform AS value, COUNT(*) AS count {from_sql} "
             f"WHERE {base_condition} GROUP BY cr.platform ORDER BY count DESC",
             base_params,
         ).fetchall()
-        platform_condition = " AND cr.platform = ?" if platform else ""
+        platform_condition = ""
         params: list[Any] = [*base_params]
         if platform:
-            params.append(platform)
+            if is_visible_platform(platform):
+                platform_condition = " AND cr.platform = ?"
+                params.append(platform)
+            else:
+                platform_condition = " AND 1 = 0"
         status_sql = "cr.status"
         status_rows = self._conn.execute(
             f"SELECT {status_sql} AS value, COUNT(*) AS count {from_sql} "
@@ -1183,7 +1208,7 @@ class CreatorsMixin:
             params,
         ).fetchall()
         def source_facet(kind: str) -> list[Any]:
-            source_conditions = ["s.kind = ?"]
+            source_conditions = ["s.kind = ?", platform_scope("s.platform")]
             source_params: list[Any] = [kind]
             if round_id is not None:
                 source_conditions.append("s.round_id = ?")
@@ -1191,8 +1216,11 @@ class CreatorsMixin:
             else:
                 source_conditions.append("r.archived_at IS NULL")
             if platform:
-                source_conditions.append("s.platform = ?")
-                source_params.append(platform)
+                if is_visible_platform(platform):
+                    source_conditions.append("s.platform = ?")
+                    source_params.append(platform)
+                else:
+                    source_conditions.append("1 = 0")
             return self._conn.execute(
                 "SELECT s.value AS value, "
                 "COUNT(DISTINCT s.platform || '|' || s.user_id) AS count "
@@ -1226,6 +1254,8 @@ class CreatorsMixin:
         }
 
     def creator_detail(self, round_id: int, platform: str, user_id: str) -> dict[str, Any] | None:
+        if not is_visible_platform(platform):
+            return None
         row = self._conn.execute(
             """
             SELECT cr.*, c.*, r.name AS round_name, COALESCE(u.username, '') AS owner_username
@@ -1245,6 +1275,8 @@ class CreatorsMixin:
         return detail
 
     def creator_notes(self, round_id: int, platform: str, user_id: str) -> list[dict[str, Any]]:
+        if not is_visible_platform(platform):
+            return []
         run_id = self._effective_run_id(round_id)
         conditions = ["nh.round_id = ?", "n.platform = ?", "n.author_id = ?"]
         params: list[Any] = [round_id, platform, user_id]

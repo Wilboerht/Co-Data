@@ -33,6 +33,7 @@ from ..common import (
     _validated_owner_filter,
     convert_lead,
     get_db,
+    is_visible_platform,
     match_lead_against_creators,
     normalize_lead_source,
     require_lead_converter,
@@ -42,6 +43,20 @@ from ..common import (
 )
 
 router = APIRouter()
+
+
+def _require_visible_platform(platform: str | None) -> str:
+    value = str(platform or "").strip().lower()
+    if not is_visible_platform(value):
+        raise HTTPException(400, "线索库仅支持小红书和抖音")
+    return value
+
+
+def _visible_lead_or_404(db: Database, lead_id: int) -> dict[str, Any]:
+    lead = db.get_lead(lead_id)
+    if not lead or not is_visible_platform(lead.get("platform")):
+        raise HTTPException(404, "线索不存在")
+    return lead
 
 
 @router.get("/api/leads")
@@ -58,8 +73,12 @@ def list_leads(
     page_size: int = Query(50, ge=1, le=200),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if round_id is not None and not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    if round_id is not None:
+        round_row = db.get_round(round_id)
+        if not round_row or not is_visible_platform(round_row.get("platform")):
+            raise HTTPException(404, "轮次不存在")
+    if platform:
+        platform = _require_visible_platform(platform)
     result = db.query_leads(
         round_id=round_id,
         platform=platform,
@@ -80,8 +99,10 @@ def lead_facets(
     round_id: int | None = None,
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    if round_id is not None and not db.get_round(round_id):
-        raise HTTPException(404, "轮次不存在")
+    if round_id is not None:
+        round_row = db.get_round(round_id)
+        if not round_row or not is_visible_platform(round_row.get("platform")):
+            raise HTTPException(404, "轮次不存在")
     result = db.lead_facets(round_id)
     if not _round_names_visible():
         result["rounds"] = []
@@ -98,17 +119,20 @@ def create_lead(
     db: Database = Depends(get_db),
     actor: dict[str, Any] = Depends(require_lead_editor),
 ) -> dict[str, Any]:
+    platform_value = _require_visible_platform(payload.platform)
     if not _lead_identifiable(
         payload.nickname, payload.account_id, payload.platform_handle, payload.profile_url
     ):
         raise HTTPException(400, "昵称、平台账号、用户 ID 或主页链接至少填写一项")
-    if payload.source_round_id is not None and not db.get_round(payload.source_round_id):
-        raise HTTPException(400, "来源轮次不存在")
+    if payload.source_round_id is not None:
+        source_round = db.get_round(payload.source_round_id)
+        if not source_round or not is_visible_platform(source_round.get("platform")):
+            raise HTTPException(400, "来源轮次不存在")
     _validate_owner(db, payload.owner_user_id)
     _check_owner_change(actor, payload.owner_user_id)
     owner_id = payload.owner_user_id if payload.owner_user_id is not None else actor["id"]
     lead_id, created, revived = db.create_lead_dedup(
-        platform=payload.platform.strip().lower(),
+        platform=platform_value,
         nickname=payload.nickname.strip(),
         account_id=payload.account_id.strip(),
         platform_handle=payload.platform_handle.strip(),
@@ -165,16 +189,21 @@ def create_leads_bulk(
     match_errors = 0
     for index, item in enumerate(payload.items, 1):
         try:
+            item_platform = str(item.platform or "").strip().lower()
+            if not is_visible_platform(item_platform):
+                raise ValueError("仅支持小红书和抖音")
             if not _lead_identifiable(
                 item.nickname, item.account_id, item.platform_handle, item.profile_url
             ):
                 raise ValueError("昵称、平台账号、用户 ID 或主页链接至少填写一项")
-            if item.source_round_id is not None and not db.get_round(item.source_round_id):
-                raise ValueError("来源轮次不存在")
+            if item.source_round_id is not None:
+                source_round = db.get_round(item.source_round_id)
+                if not source_round or not is_visible_platform(source_round.get("platform")):
+                    raise ValueError("来源轮次不存在")
             _validate_owner(db, item.owner_user_id)
             _check_owner_change(actor, item.owner_user_id)
             lead_id, is_new, is_revived = db.create_lead_dedup(
-                platform=item.platform.strip().lower(),
+                platform=item_platform,
                 nickname=item.nickname.strip(),
                 account_id=item.account_id.strip(),
                 platform_handle=item.platform_handle.strip(),
@@ -234,6 +263,7 @@ def lead_identity_health(db: Database = Depends(get_db)) -> dict[str, Any]:
 
 @router.get("/api/leads/{lead_id}")
 def get_lead(lead_id: int, db: Database = Depends(get_db)) -> dict[str, Any]:
+    _visible_lead_or_404(db, lead_id)
     return _lead_detail(db, lead_id)
 
 @router.patch("/api/leads/{lead_id}")
@@ -244,9 +274,7 @@ def update_lead(
     db: Database = Depends(get_db),
     actor: dict[str, Any] = Depends(require_lead_editor),
 ) -> dict[str, Any]:
-    lead = db.get_lead(lead_id)
-    if not lead:
-        raise HTTPException(404, "线索不存在")
+    lead = _visible_lead_or_404(db, lead_id)
     _ensure_lead_owner(lead, actor, "修改")
     if lead.get("status") == "converted":
         raise HTTPException(400, "已转达人的线索不可修改")
@@ -260,7 +288,8 @@ def update_lead(
     ):
         raise HTTPException(400, "昵称、平台账号、用户 ID 或主页链接至少保留一项")
     if "source_round_id" in changes and changes["source_round_id"] is not None:
-        if not db.get_round(int(changes["source_round_id"])):
+        source_round = db.get_round(int(changes["source_round_id"]))
+        if not source_round or not is_visible_platform(source_round.get("platform")):
             raise HTTPException(400, "来源轮次不存在")
     if "owner_user_id" in changes:
         _validate_owner(db, changes["owner_user_id"])
@@ -271,10 +300,7 @@ def update_lead(
             raise HTTPException(400, "请使用线索转换接口")
         changes["status"] = status
     if "platform" in changes:
-        platform_value = str(changes["platform"] or "").strip().lower()
-        if not platform_value:
-            raise HTTPException(400, "平台不能为空")
-        changes["platform"] = platform_value
+        changes["platform"] = _require_visible_platform(changes["platform"])
     if "source" in changes:
         changes["source"] = normalize_lead_source(changes["source"])
     try:
@@ -311,9 +337,7 @@ def assign_lead(
     db: Database = Depends(get_db),
     actor: dict[str, Any] = Depends(require_lead_editor),
 ) -> dict[str, Any]:
-    lead = db.get_lead(lead_id)
-    if not lead:
-        raise HTTPException(404, "线索不存在")
+    lead = _visible_lead_or_404(db, lead_id)
     _ensure_lead_owner(lead, actor, "分配")
     if lead.get("status") == "converted":
         raise HTTPException(400, "已转达人的线索不可分配")
@@ -338,9 +362,7 @@ def match_lead_endpoint(
     db: Database = Depends(get_db),
     actor: dict[str, Any] = Depends(require_lead_editor),
 ) -> dict[str, Any]:
-    lead = db.get_lead(lead_id)
-    if not lead:
-        raise HTTPException(404, "线索不存在")
+    lead = _visible_lead_or_404(db, lead_id)
     _ensure_lead_owner(lead, actor, "匹配")
     _enforce_action_limit(f"lead-match:{actor['id']}")
     if lead.get("status") == "converted":
@@ -366,9 +388,7 @@ def verify_lead_endpoint(
     db: Database = Depends(get_db),
     actor: dict[str, Any] = Depends(require_lead_converter),
 ) -> dict[str, Any]:
-    lead = db.get_lead(lead_id)
-    if not lead:
-        raise HTTPException(404, "线索不存在")
+    lead = _visible_lead_or_404(db, lead_id)
     _ensure_lead_owner(lead, actor, "校验")
     _enforce_action_limit(f"lead-verify:{actor['id']}")
     try:
@@ -413,9 +433,7 @@ def convert_lead_endpoint(
     db: Database = Depends(get_db),
     actor: dict[str, Any] = Depends(require_lead_converter),
 ) -> dict[str, Any]:
-    lead = db.get_lead(lead_id)
-    if not lead:
-        raise HTTPException(404, "线索不存在")
+    lead = _visible_lead_or_404(db, lead_id)
     _ensure_lead_owner(lead, actor, "转换")
     _enforce_action_limit(f"lead-convert:{actor['id']}")
     try:

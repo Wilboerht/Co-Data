@@ -38,6 +38,12 @@ from ..lead_statuses import (
     normalize_lead_status,
 )
 from ..normalize import TIER_LABELS, derive_tags, normalize_tier_label, utc_now
+from ..platform_scope import (
+    VISIBLE_PLATFORM_CODES,
+    VISIBLE_PLATFORM_SET,
+    is_visible_platform,
+    platform_scope,
+)
 from ..processes import pid_alive, process_matches
 from ..statuses import DEFAULT_STATUS, normalize_status
 from ..schema import SCHEMA

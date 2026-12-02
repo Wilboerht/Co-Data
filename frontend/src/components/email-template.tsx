@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  CircleHelp,
   Eye,
   LoaderCircle,
   Pencil,
@@ -46,6 +47,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 
 const EMPTY_TEMPLATE: EmailTemplateRecordInput = {
   name: "",
@@ -101,7 +107,7 @@ export function EmailTemplatesPanel() {
     <>
       <Section
         title="邮件模板"
-        description="共享模板由管理员维护；每个人也可以创建自己的个人模板，并在发件时选择。"
+        description="共享模板由管理员维护，个人模板可自行创建。"
         actions={
           <Button size="sm" onClick={openCreate}>
             <Plus /> 新建模板
@@ -229,7 +235,7 @@ export function EmailTemplatesPanel() {
           <DialogHeader className="space-y-1.5 border-b px-5 pt-5 pr-12 pb-3">
             <DialogTitle>{editing ? "编辑邮件模板" : "新建邮件模板"}</DialogTitle>
             <DialogDescription>
-              正文使用纯文本和变量；空行会生成段落。公司签名与退订说明会自动追加。
+              正文支持变量；公司签名与退订说明会自动追加。
             </DialogDescription>
           </DialogHeader>
           {editorOpen ? (
@@ -352,7 +358,30 @@ function TemplateEditor({
             />
           </div>
           <div className="space-y-2">
-            <Label htmlFor="template-body">正文（纯文本）</Label>
+            <div className="flex items-center gap-1.5">
+              <Label htmlFor="template-body">正文（纯文本）</Label>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    className="inline-flex size-5 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+                    aria-label="查看模板变量说明"
+                  >
+                    <CircleHelp className="size-3.5" />
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-sm space-y-1 text-xs">
+                  <div className="font-medium">可用变量</div>
+                  <div>
+                    {"{{nickname}}"}、{"{{platform}}"}、{"{{user_id}}"}、
+                    {"{{fans}}"}、{"{{profile_url}}"}、{"{{account_name}}"}、
+                    {"{{sender_name}}"}、{"{{sender_email}}"}、
+                    {"{{sender_title}}"}、{"{{sender_wechat}}"}
+                  </div>
+                  <div>用空行分段。</div>
+                </TooltipContent>
+              </Tooltip>
+            </div>
             <Textarea
               id="template-body"
               rows={10}
@@ -360,9 +389,6 @@ function TemplateEditor({
               onChange={(event) => patch({ body: event.target.value })}
               placeholder="Hi {{nickname}}，&#10;&#10;我是{{account_name}}的{{sender_title}} {{sender_name}}……"
             />
-            <p className="text-xs text-muted-foreground">
-              支持 {"{{nickname}}"}、{"{{platform}}"}、{"{{user_id}}"}、{"{{fans}}"}、{"{{profile_url}}"}、{"{{account_name}}"}、{"{{sender_name}}"}、{"{{sender_email}}"}、{"{{sender_title}}"}、{"{{sender_wechat}}"}；用空行分段。
-            </p>
           </div>
 
           {!initial ? (
