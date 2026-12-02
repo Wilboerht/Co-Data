@@ -110,7 +110,9 @@ describe("CreatorSheet", () => {
     );
 
     const input = await screen.findByLabelText("人工标签");
+    expect(screen.queryByRole("button", { name: "保存标注" })).not.toBeInTheDocument();
     await user.type(input, "咖啡");
+    expect(screen.getByRole("button", { name: "保存标注" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "关闭" }));
     expect(await screen.findByText("放弃未保存的修改？")).toBeInTheDocument();
 
@@ -181,7 +183,7 @@ describe("CreatorSheet", () => {
     await user.click(screen.getByRole("button", { name: "保存标注" }));
 
     await waitFor(() =>
-      expect(screen.getByRole("button", { name: "保存标注" })).toBeDisabled(),
+      expect(screen.queryByRole("button", { name: "保存标注" })).not.toBeInTheDocument(),
     );
     expect((await screen.findAllByText("未联系")).length).toBeGreaterThan(0);
   });

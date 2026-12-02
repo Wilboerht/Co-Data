@@ -86,12 +86,6 @@ export function CreatorSheet({
     queryFn: () => api.getCreator(activeRoundId, platform, userId),
     enabled: Boolean(platform && userId),
   });
-  const profileHref = safeHttpUrl(detail.data?.profile_url);
-  const enrichmentLabel = {
-    not_fetched: "未抓取",
-    partial: "部分完整",
-    complete: "完整",
-  }[detail.data?.enrichment_status ?? "not_fetched"];
   const requestClose = () => {
     if (dirtyRef.current) {
       setCloseConfirmOpen(true);
@@ -103,63 +97,34 @@ export function CreatorSheet({
 
   return (
     <Sheet open onOpenChange={(open) => { if (!open) requestClose(); }}>
-      <SheetContent className="w-full gap-0 p-0 data-[side=right]:sm:max-w-2xl">
-        <SheetHeader className="shrink-0 border-b px-4 py-4 pr-12">
-          <div className="flex items-start gap-3">
-            {detail.data?.avatar ? (
-              <img
-                src={detail.data.avatar}
-                alt=""
-                width={40}
-                height={40}
-                referrerPolicy="no-referrer"
-                className="size-10 shrink-0 rounded-full border object-cover"
-              />
-            ) : null}
-            <div className="min-w-0 flex-1">
-              <SheetTitle className="break-words">{detail.data?.nickname || "达人详情"}</SheetTitle>
-              <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span>
-                  {detail.data?.platform_label || platform}
-                  {` · ${enrichmentLabel}`}
-                </span>
-                {canCollect && detail.data?.round_name ? (
-                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-foreground">
-                    当前轮次：{detail.data.round_name}
-                  </span>
-                ) : null}
-                {profileHref ? (
-                  <a
-                    href={profileHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
-                  >
-                    打开主页
-                    <ExternalLink className="size-3" />
-                  </a>
-                ) : null}
-              </SheetDescription>
-            </div>
-          </div>
-        </SheetHeader>
+      <SheetContent className="w-full gap-0 border-0 bg-transparent p-0 shadow-none data-[side=right]:sm:max-w-[980px] [&_[data-slot=sheet-close]]:top-5 [&_[data-slot=sheet-close]]:right-5">
         {detail.isLoading ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-            <div className="space-y-3">
-              <Skeleton className="h-8 w-1/2" />
-              <Skeleton className="h-24 w-full" />
-              <Skeleton className="h-40 w-full" />
+          <div className="m-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-popover shadow-lg">
+            <SheetHeader className="shrink-0 border-b px-4 py-4 pr-12">
+              <SheetTitle>达人详情</SheetTitle>
+            </SheetHeader>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+              <div className="space-y-3">
+                <Skeleton className="h-8 w-1/2" />
+                <Skeleton className="h-24 w-full" />
+                <Skeleton className="h-40 w-full" />
+              </div>
             </div>
           </div>
         ) : detail.error ? (
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-            <div className="space-y-2">
-              <p className="text-sm text-destructive">
-                {detail.error instanceof Error ? detail.error.message : "加载详情失败"}
-              </p>
-              <Button variant="outline" size="sm" onClick={() => void detail.refetch()}>
-                重试
-              </Button>
+          <div className="m-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-popover shadow-lg">
+            <SheetHeader className="shrink-0 border-b px-4 py-4 pr-12">
+              <SheetTitle>达人详情</SheetTitle>
+            </SheetHeader>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+              <div className="space-y-2">
+                <p className="text-sm text-destructive">
+                  {detail.error instanceof Error ? detail.error.message : "加载详情失败"}
+                </p>
+                <Button variant="outline" size="sm" onClick={() => void detail.refetch()}>
+                  重试
+                </Button>
+              </div>
             </div>
           </div>
         ) : detail.data ? (
@@ -183,10 +148,15 @@ export function CreatorSheet({
               }}
           />
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-            <p className="text-sm text-muted-foreground">
-              未找到该达人，链接可能已失效。
-            </p>
+          <div className="m-3 flex min-h-0 flex-1 flex-col overflow-hidden rounded-lg border bg-popover shadow-lg">
+            <SheetHeader className="shrink-0 border-b px-4 py-4 pr-12">
+              <SheetTitle>达人详情</SheetTitle>
+            </SheetHeader>
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
+              <p className="text-sm text-muted-foreground">
+                未找到该达人，链接可能已失效。
+              </p>
+            </div>
           </div>
         )}
         <AlertDialog open={closeConfirmOpen} onOpenChange={setCloseConfirmOpen}>
@@ -497,11 +467,57 @@ function CreatorDetailForm({
       toast.error("复制失败");
     }
   };
+  const profileHref = safeHttpUrl(detail.profile_url);
+  const enrichmentLabel = {
+    not_fetched: "未抓取",
+    partial: "部分完整",
+    complete: "完整",
+  }[detail.enrichment_status ?? "not_fetched"];
 
   return (
     <>
-    <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
-    <div className="space-y-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 lg:flex-row lg:overflow-hidden">
+      <section className="order-1 flex min-h-0 flex-col overflow-hidden rounded-lg border bg-popover shadow-lg lg:order-2 lg:min-w-0 lg:flex-1">
+        <SheetHeader className="shrink-0 border-b px-4 py-4 pr-12">
+          <div className="flex items-start gap-3">
+            {detail.avatar ? (
+              <img
+                src={detail.avatar}
+                alt=""
+                width={40}
+                height={40}
+                referrerPolicy="no-referrer"
+                className="size-10 shrink-0 rounded-full border object-cover"
+              />
+            ) : null}
+            <div className="min-w-0 flex-1">
+              <SheetTitle className="break-words">{detail.nickname || "达人详情"}</SheetTitle>
+              <SheetDescription className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span>
+                  {detail.platform_label || detail.platform}
+                  {` · ${enrichmentLabel}`}
+                </span>
+                {canCollect && detail.round_name ? (
+                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-foreground">
+                    当前轮次：{detail.round_name}
+                  </span>
+                ) : null}
+                {profileHref ? (
+                  <a
+                    href={profileHref}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-foreground underline underline-offset-4"
+                  >
+                    打开主页
+                    <ExternalLink className="size-3" />
+                  </a>
+                ) : null}
+              </SheetDescription>
+            </div>
+          </div>
+        </SheetHeader>
+        <div className="min-h-0 flex-1 space-y-4 overflow-visible p-4 lg:overflow-y-auto">
       <div className="grid grid-cols-2 gap-px border bg-border sm:grid-cols-4">
         {metrics.map(([label, value]) => (
           <div key={label} className="space-y-1 bg-background p-3">
@@ -591,185 +607,6 @@ function CreatorDetailForm({
           </p>
         ) : null}
       </div>
-
-      {canSendEmail ? (
-        <section className="space-y-2 border-t pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold">联系邮箱</h3>
-            <span className="text-xs text-muted-foreground">用于自动发件</span>
-          </div>
-          {emailsQuery.isLoading ? (
-            <Skeleton className="h-10 w-full" />
-          ) : emailsQuery.error ? (
-            <p className="text-sm text-destructive">
-              {emailsQuery.error instanceof Error
-                ? emailsQuery.error.message
-                : "加载邮箱失败"}
-            </p>
-          ) : (emailsQuery.data?.items.length ?? 0) === 0 ? (
-            <p className="text-sm text-muted-foreground">暂无邮箱。</p>
-          ) : (
-            <ul className="space-y-1.5">
-              {(emailsQuery.data?.items ?? []).map((email: CreatorEmail) => (
-                <li
-                  key={email.id}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2 py-1.5 text-xs"
-                >
-                  <span className="flex items-center gap-2">
-                    <span className="font-medium">{email.email}</span>
-                    {email.is_primary ? (
-                      <Badge variant="outline" className="font-normal">主邮箱</Badge>
-                    ) : (
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => primaryEmailMutation.mutate(email.id)}
-                        disabled={primaryEmailMutation.isPending}
-                      >
-                        设为主邮箱
-                      </Button>
-                    )}
-                  </span>
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="删除邮箱"
-                    onClick={() => {
-                      if (window.confirm(`删除邮箱 ${email.email}？已发记录会保留。`)) {
-                        deleteEmailMutation.mutate(email.id);
-                      }
-                    }}
-                    disabled={deleteEmailMutation.isPending}
-                  >
-                    <Trash2 />
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          )}
-          <div className="flex items-start gap-2">
-            <Input
-              type="email"
-              value={newEmail}
-              onChange={(event) => setNewEmail(event.target.value)}
-              placeholder="添加达人邮箱"
-              className="h-8 text-xs"
-              aria-label="添加达人邮箱"
-            />
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => addEmailMutation.mutate()}
-              disabled={addEmailMutation.isPending || !newEmail.trim()}
-            >
-              {addEmailMutation.isPending ? (
-                <LoaderCircle className="animate-spin" />
-              ) : (
-                <Plus />
-              )}
-              添加
-            </Button>
-          </div>
-        </section>
-      ) : null}
-
-      <section className="space-y-3">
-        <div className="space-y-1">
-          <h3 className="text-sm font-semibold">人工标注</h3>
-          <p className="text-xs text-muted-foreground">
-            采用状态按轮次记录；采用后自动进入合作跟进（未联系）。合作状态跨轮次，不随轮次重置；跟进人只表示责任归属。
-          </p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label htmlFor="creator-status">采用状态</Label>
-            <Select
-              value={status}
-              onValueChange={(value) => {
-                setStatus(value);
-                if (mutation.isError) mutation.reset();
-              }}
-              disabled={mutation.isPending}
-            >
-              <SelectTrigger id="creator-status" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {statuses.map((item) => (
-                  <SelectItem key={item.code} value={item.code}>{item.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="creator-direction">匹配方向</Label>
-            <Input
-              id="creator-direction"
-              value={direction}
-              disabled={mutation.isPending}
-              onChange={(event) => {
-                setDirection(event.target.value);
-                if (mutation.isError) mutation.reset();
-              }}
-              autoComplete="off"
-            />
-          </div>
-          <div className="space-y-2 sm:col-span-2">
-            <Label htmlFor="creator-tags">人工标签</Label>
-            <Input
-              id="creator-tags"
-              value={tags}
-              disabled={mutation.isPending}
-              onChange={(event) => {
-                setTags(event.target.value);
-                if (mutation.isError) mutation.reset();
-              }}
-              placeholder="多个标签用逗号分隔"
-              autoComplete="off"
-            />
-          </div>
-          <div className="space-y-2 sm:col-span-2">
-            <Label htmlFor="creator-remark">备注</Label>
-            <Textarea
-              id="creator-remark"
-              value={remark}
-              disabled={mutation.isPending}
-              onChange={(event) => {
-                setRemark(event.target.value);
-                if (mutation.isError) mutation.reset();
-              }}
-              rows={3}
-            />
-          </div>
-        </div>
-      </section>
-
-
-      <CooperationRecords
-        platform={detail.platform}
-        userId={detail.user_id}
-        creatorStatus={detail.status}
-        statuses={cooperationStatuses}
-        cases={detail.cooperation_cases ?? []}
-        summary={
-          detail.cooperation_summary ?? {
-            cooperation_status: detail.cooperation_status || "",
-            cooperation_updated_at: detail.cooperation_updated_at || "",
-            cooperation_count: detail.cooperation_count || 0,
-            cooperation_last_completed_at: detail.cooperation_last_completed_at || "",
-            cooperation_case_id: detail.cooperation_case_id,
-          }
-        }
-        onChanged={async () => {
-          await queryClient.invalidateQueries({
-            queryKey: ["creator", roundId, detail.platform, detail.user_id],
-          });
-          await queryClient.invalidateQueries({ queryKey: ["creators"] });
-          await queryClient.invalidateQueries({ queryKey: ["facets"] });
-          await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
-        }}
-      />
-
 
       {sourceKeywords.length > 0 ? (
         <div className="space-y-2">
@@ -903,43 +740,232 @@ function CreatorDetailForm({
           </div>
         )}
       </details>
-    </div>
-    </div>
-    <div className="shrink-0 border-t bg-background px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p
-          className={cn(
-            "min-w-0 flex-1 text-xs",
-            mutation.isError
-              ? "text-destructive"
-              : dirty
-                ? "text-amber-600"
-                : "text-muted-foreground",
-          )}
-        >
-          {mutation.isError
-            ? mutation.error instanceof Error
-              ? mutation.error.message
-              : "保存失败"
-            : dirty
-              ? "有未保存的修改"
-              : "当前标注已是最新"}
-        </p>
-        <Button
-          className="shrink-0"
-          onClick={() => mutation.mutate()}
-          disabled={!dirty || mutation.isPending}
-        >
-          {mutation.isPending ? (
-            <>
-              <LoaderCircle className="animate-spin" />
-              保存中…
-            </>
-          ) : (
-            "保存标注"
-          )}
-        </Button>
-      </div>
+        </div>
+      </section>
+      <aside className="order-2 flex min-h-0 flex-col gap-3 lg:order-1 lg:w-[360px] lg:shrink-0 lg:overflow-y-auto">
+        {canSendEmail ? (
+          <section className="space-y-3 rounded-lg border bg-popover p-4 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">联系邮箱</h3>
+              <span className="text-xs text-muted-foreground">用于自动发件</span>
+            </div>
+            {emailsQuery.isLoading ? (
+              <Skeleton className="h-10 w-full" />
+            ) : emailsQuery.error ? (
+              <p className="text-sm text-destructive">
+                {emailsQuery.error instanceof Error
+                  ? emailsQuery.error.message
+                  : "加载邮箱失败"}
+              </p>
+            ) : (emailsQuery.data?.items.length ?? 0) === 0 ? (
+              <p className="text-sm text-muted-foreground">暂无邮箱。</p>
+            ) : (
+              <ul className="space-y-1.5">
+                {(emailsQuery.data?.items ?? []).map((email: CreatorEmail) => (
+                  <li
+                    key={email.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2 py-1.5 text-xs"
+                  >
+                    <span className="flex items-center gap-2">
+                      <span className="font-medium">{email.email}</span>
+                      {email.is_primary ? (
+                        <Badge variant="outline" className="font-normal">主邮箱</Badge>
+                      ) : (
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => primaryEmailMutation.mutate(email.id)}
+                          disabled={primaryEmailMutation.isPending}
+                        >
+                          设为主邮箱
+                        </Button>
+                      )}
+                    </span>
+                    <Button
+                      size="icon-sm"
+                      variant="ghost"
+                      aria-label="删除邮箱"
+                      onClick={() => {
+                        if (window.confirm(`删除邮箱 ${email.email}？已发记录会保留。`)) {
+                          deleteEmailMutation.mutate(email.id);
+                        }
+                      }}
+                      disabled={deleteEmailMutation.isPending}
+                    >
+                      <Trash2 />
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="flex items-start gap-2">
+              <Input
+                type="email"
+                value={newEmail}
+                onChange={(event) => setNewEmail(event.target.value)}
+                placeholder="添加达人邮箱"
+                className="h-8 text-xs"
+                aria-label="添加达人邮箱"
+              />
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => addEmailMutation.mutate()}
+                disabled={addEmailMutation.isPending || !newEmail.trim()}
+              >
+                {addEmailMutation.isPending ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <Plus />
+                )}
+                添加
+              </Button>
+            </div>
+          </section>
+        ) : null}
+
+        <section className="space-y-3 rounded-lg border bg-popover p-4 shadow-sm">
+          <div className="flex items-center gap-1">
+            <h3 className="text-sm font-semibold">人工标注</h3>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="查看人工标注说明"
+                  className="inline-flex size-4 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                >
+                  <Info className="size-3" aria-hidden="true" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" className="max-w-xs">
+                采用状态按轮次记录；采用后自动进入合作跟进（未联系）。合作状态跨轮次，不随轮次重置；跟进人只表示责任归属。
+              </TooltipContent>
+            </Tooltip>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-2">
+              <Label htmlFor="creator-status">采用状态</Label>
+              <Select
+                value={status}
+                onValueChange={(value) => {
+                  setStatus(value);
+                  if (mutation.isError) mutation.reset();
+                }}
+                disabled={mutation.isPending}
+              >
+                <SelectTrigger id="creator-status" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {statuses.map((item) => (
+                    <SelectItem key={item.code} value={item.code}>{item.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="creator-direction">匹配方向</Label>
+              <Input
+                id="creator-direction"
+                value={direction}
+                disabled={mutation.isPending}
+                onChange={(event) => {
+                  setDirection(event.target.value);
+                  if (mutation.isError) mutation.reset();
+                }}
+                autoComplete="off"
+              />
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="creator-tags">人工标签</Label>
+              <Input
+                id="creator-tags"
+                value={tags}
+                disabled={mutation.isPending}
+                onChange={(event) => {
+                  setTags(event.target.value);
+                  if (mutation.isError) mutation.reset();
+                }}
+                placeholder="多个标签用逗号分隔"
+                autoComplete="off"
+              />
+            </div>
+            <div className="space-y-2 sm:col-span-2">
+              <Label htmlFor="creator-remark">备注</Label>
+              <Textarea
+                id="creator-remark"
+                value={remark}
+                disabled={mutation.isPending}
+                onChange={(event) => {
+                  setRemark(event.target.value);
+                  if (mutation.isError) mutation.reset();
+                }}
+                rows={3}
+              />
+            </div>
+          </div>
+          {dirty || mutation.isPending || mutation.isError ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3">
+              <p
+                className={cn(
+                  "min-w-0 flex-1 text-xs",
+                  mutation.isError ? "text-destructive" : "text-amber-600",
+                )}
+              >
+                {mutation.isError
+                  ? mutation.error instanceof Error
+                    ? mutation.error.message
+                    : "保存失败"
+                  : mutation.isPending
+                    ? "正在保存…"
+                    : "有未保存的修改"}
+              </p>
+              <Button
+                className="shrink-0"
+                onClick={() => mutation.mutate()}
+                disabled={!dirty || mutation.isPending}
+              >
+                {mutation.isPending ? (
+                  <>
+                    <LoaderCircle className="animate-spin" />
+                    保存中…
+                  </>
+                ) : (
+                  "保存标注"
+                )}
+              </Button>
+            </div>
+          ) : null}
+        </section>
+
+        <section className="rounded-lg border bg-popover p-4 shadow-sm">
+          <CooperationRecords
+            platform={detail.platform}
+            userId={detail.user_id}
+            creatorStatus={detail.status}
+            statuses={cooperationStatuses}
+            cases={detail.cooperation_cases ?? []}
+            summary={
+              detail.cooperation_summary ?? {
+                cooperation_status: detail.cooperation_status || "",
+                cooperation_updated_at: detail.cooperation_updated_at || "",
+                cooperation_count: detail.cooperation_count || 0,
+                cooperation_last_completed_at: detail.cooperation_last_completed_at || "",
+                cooperation_case_id: detail.cooperation_case_id,
+              }
+            }
+            onChanged={async () => {
+              await queryClient.invalidateQueries({
+                queryKey: ["creator", roundId, detail.platform, detail.user_id],
+              });
+              await queryClient.invalidateQueries({ queryKey: ["creators"] });
+              await queryClient.invalidateQueries({ queryKey: ["facets"] });
+              await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+            }}
+            className="border-0 py-0"
+          />
+        </section>
+      </aside>
     </div>
     <AlertDialog open={pendingOwner !== null} onOpenChange={(open) => !open && setPendingOwner(null)}>
       <AlertDialogContent>

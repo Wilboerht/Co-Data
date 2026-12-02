@@ -14,6 +14,7 @@ import type {
   CooperationWork,
 } from "@/shared/types";
 import { Button } from "@/components/ui/button";
+import { cn } from "cn";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -97,6 +98,7 @@ export function CooperationRecords({
   cases,
   summary,
   onChanged,
+  className,
 }: {
   platform: string;
   userId: string;
@@ -105,6 +107,7 @@ export function CooperationRecords({
   cases: CooperationCase[];
   summary: CooperationSummary;
   onChanged: () => Promise<void>;
+  className?: string;
 }) {
   const queryClient = useQueryClient();
   const activeCase = useMemo(() => cases.find((item) => item.active), [cases]);
@@ -179,7 +182,7 @@ export function CooperationRecords({
   const detail = detailQuery.data;
 
   return (
-    <section className="space-y-3 border-y py-4">
+    <section className={cn("space-y-3 border-y py-4", className)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
           <h3 className="text-sm font-semibold">合作记录</h3>
