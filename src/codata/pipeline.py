@@ -34,14 +34,22 @@ class Pipeline:
         self.client = client
         self.api = api
         self.provider: Provider | None = None
+        self._provider_pool: list[Provider] = []
         self._closed = False
 
     def close(self) -> None:
         if self._closed:
             return
         self._closed = True
+        for provider in self._provider_pool:
+            if provider is not self.provider:
+                try:
+                    provider.close()
+                except Exception:
+                    pass
         if self.provider is not None:
             self.provider.close()
+        self._provider_pool = []
 
     @staticmethod
     def estimate(
@@ -223,7 +231,9 @@ class Pipeline:
                     candidate, len(keywords), pages, max_creators
                 )["tokens"]
             )
+        self._provider_pool = candidates
         provider: Provider | None = None
+        provider_index = 0
         estimate: dict[str, Any] = {}
         last_error: Exception | None = None
         for index, candidate in enumerate(candidates):
@@ -237,17 +247,29 @@ class Pipeline:
                     raise
                 continue
             provider = candidate
+            provider_index = index
             estimate = candidate_estimate
             self.provider = candidate
             break
         if provider is None:
             raise last_error or ProviderError(None, "没有可用的采集服务商")
-        for candidate in candidates:
-            if candidate is not provider:
+
+        def switch_provider(failed_index: int) -> tuple[Provider | None, int]:
+            for index in range(failed_index + 1, len(candidates)):
+                candidate = candidates[index]
+                candidate_estimate = self.estimate_for(
+                    candidate, len(keywords), pages, max_creators
+                )
                 try:
-                    candidate.close()
+                    self._check_balance(
+                        candidate_estimate, force=force, provider=candidate
+                    )
                 except Exception:
-                    pass
+                    candidate.close()
+                    continue
+                self.provider = candidate
+                return candidate, index
+            return None, failed_index
 
         search_total = sum(int(row.get("pages") or pages) for row in keywords)
         self.db.update_job(
@@ -261,12 +283,13 @@ class Pipeline:
         failures = 0
         search_failures = 0
         consecutive_failures = 0
-        pending_hits: list[tuple[Any, ...]] = []
+        hit_count = 0
         for row in keywords:
             word = row["word"]
             keyword_pages = int(row.get("pages") or pages)
             search_state: dict[str, str] = {}
-            for page in range(1, keyword_pages + 1):
+            page = 1
+            while page <= keyword_pages:
                 self._check_active(job_id)
                 try:
                     response = self._call(
@@ -288,6 +311,17 @@ class Pipeline:
                     consecutive_failures += 1
                     print(f"[search] {word} 第 {page} 页失败: {exc}")
                     if _fatal_provider_error(exc) or consecutive_failures >= 5:
+                        replacement, replacement_index = switch_provider(provider_index)
+                        if replacement is not None:
+                            print(
+                                f"[search] 切换服务商继续："
+                                f"{provider.provider_id} -> {replacement.provider_id}"
+                            )
+                            provider = replacement
+                            provider_index = replacement_index
+                            consecutive_failures = 0
+                            search_state = {}
+                            continue
                         raise
                     break
                 if not isinstance(response, SearchResponse):
@@ -307,42 +341,38 @@ class Pipeline:
                             self.db.upsert_creator_basic(author, commit=False)
                         self.db.upsert_note(note, commit=False)
                         if note.get("author_id"):
-                            pending_hits.append(
-                                (
-                                    round_id,
-                                    note["platform"],
-                                    note["note_id"],
-                                    word,
-                                    page,
-                                    rank,
-                                )
+                            self.db.add_note_hit(
+                                round_id,
+                                note["platform"],
+                                note["note_id"],
+                                word,
+                                page,
+                                rank,
+                                run_id=job_id,
+                                commit=False,
                             )
+                            hit_count += 1
                 done += 1
                 consecutive_failures = 0
                 self.db.update_job(job_id, progress_done=done)
                 print(f"[search] {word} 第 {page} 页: {len(items)} 条")
                 if response.has_more is False or not items:
                     break
+                page += 1
 
         if done == 0 and keywords:
             raise RuntimeError("所有搜索页均失败，未采集到任何数据")
 
-        if not search_failures:
-            with self.db.transaction():
-                for hit in pending_hits:
-                    self.db.add_note_hit(*hit, run_id=job_id, commit=False)
-
         stats = self.db.round_author_stats(round_id, run_id=job_id)
         to_fetch: list[dict[str, Any]] = []
-        if not search_failures:
-            for entry in stats:
-                if max_creators is not None and len(to_fetch) >= max_creators:
-                    break
-                if not refresh_users and self.db.creator_is_fresh(
-                    entry["platform"], entry["user_id"], self.settings.cache_days
-                ):
-                    continue
-                to_fetch.append(entry)
+        for entry in stats:
+            if max_creators is not None and len(to_fetch) >= max_creators:
+                break
+            if not refresh_users and self.db.creator_is_fresh(
+                entry["platform"], entry["user_id"], self.settings.cache_days
+            ):
+                continue
+            to_fetch.append(entry)
 
         total_progress = done + len(to_fetch)
         self.db.update_job(
@@ -353,7 +383,9 @@ class Pipeline:
         )
 
         enriched = 0
-        for entry in to_fetch:
+        entry_index = 0
+        while entry_index < len(to_fetch):
+            entry = to_fetch[entry_index]
             self._check_active(job_id)
             platform_code = entry["platform"]
             user_id = entry["user_id"]
@@ -403,6 +435,16 @@ class Pipeline:
                 consecutive_failures += 1
                 print(f"[user] {user_id} 失败: {exc}")
                 if _fatal_provider_error(exc) or consecutive_failures >= 5:
+                    replacement, replacement_index = switch_provider(provider_index)
+                    if replacement is not None:
+                        print(
+                            f"[user] 切换服务商继续："
+                            f"{provider.provider_id} -> {replacement.provider_id}"
+                        )
+                        provider = replacement
+                        provider_index = replacement_index
+                        consecutive_failures = 0
+                        continue
                     raise
             except ValueError as exc:
                 failures += 1
@@ -412,17 +454,23 @@ class Pipeline:
                     raise
             done += 1
             self.db.update_job(job_id, progress_done=done)
+            entry_index += 1
 
+        search_complete = search_failures == 0
         self._check_active(job_id)
-        empty_snapshot = not pending_hits and previous_creators > 0
-        snapshot_updated = search_failures == 0 and not empty_snapshot
+        empty_snapshot = hit_count == 0 and previous_creators > 0
+        partial_snapshot = not search_complete and hit_count > 0
+        snapshot_updated = (
+            not empty_snapshot and (search_complete or partial_snapshot)
+        )
         if snapshot_updated:
-            self.db.prune_snapshot_creators(round_id, job_id)
-            rows = self.db.refresh_creator_rounds(round_id, run_id=job_id)
+            if search_complete:
+                self.db.prune_snapshot_creators(round_id, job_id)
+            self.db.refresh_creator_rounds(round_id, run_id=job_id)
             if max_creators is not None:
                 self.db.prune_round_creators(round_id, max_creators)
                 self.db.cleanup_orphans()
-                rows = self.db.round_metrics(round_id)["creators"]
+            rows = self.db.round_metrics(round_id)["creators"]
         else:
             rows = self.db.round_metrics(round_id)["creators"]
         lead_matches = {"matched": 0, "updated": 0, "ambiguous": 0}
@@ -444,14 +492,16 @@ class Pipeline:
         self._check_active(job_id)
         round_cost = self.db.sum_round_cost(round_id)
         job_cost = self.db.sum_job_cost(job_id)
-        if not failures and not empty_snapshot:
-            stage = "完成"
-        elif empty_snapshot:
+        if empty_snapshot:
             stage = "完成（本次无搜索结果，已保留上一快照）"
-        elif not snapshot_updated:
+        elif partial_snapshot:
+            stage = f"完成（搜索失败 {search_failures} 次，已保存部分结果）"
+        elif not search_complete:
             stage = f"完成（搜索失败 {search_failures} 次，已保留上一快照）"
-        else:
+        elif failures:
             stage = f"完成（失败 {failures} 次）"
+        else:
+            stage = "完成"
         if not self.db.finish_job(
             job_id,
             round_id,
@@ -468,7 +518,7 @@ class Pipeline:
             if requested not in {"auto", "cheapest", "default"}
             else requested,
         }
-        if snapshot_updated:
+        if snapshot_updated and search_complete:
             updates["latest_run_id"] = job_id
         self.db.update_round(round_id, **updates)
 
@@ -482,6 +532,8 @@ class Pipeline:
             "enriched": enriched,
             "failed_calls": failures,
             "search_failed_calls": search_failures,
+            "search_complete": search_complete,
+            "partial_snapshot": partial_snapshot,
             "snapshot_updated": snapshot_updated,
             "failed_cost_estimate": self.db.sum_failed_estimate(job_id),
             "cost_tokens": round_cost,

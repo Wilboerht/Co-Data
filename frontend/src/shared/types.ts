@@ -708,6 +708,7 @@ export interface PlatformProviderPrice {
   ready: boolean;
   enabled: boolean;
   auto_eligible?: boolean;
+  search_page_size?: number;
   search_cost_native: string;
   search_currency: string;
   search_cost_tokens: number;
@@ -912,6 +913,7 @@ export interface CreateRoundPayload {
   platform: string;
   provider: string;
   refresh_users: boolean;
+  start?: boolean;
 }
 
 export interface BatchUpdatePayload {

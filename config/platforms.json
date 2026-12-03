@@ -126,7 +126,7 @@
     "xhs": {
       "label": "小红书",
       "enabled": true,
-      "default_provider": "cheapest",
+      "default_provider": "dataflow",
       "providers": {
         "dataflow": {
           "enabled": true,

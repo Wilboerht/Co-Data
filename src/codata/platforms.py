@@ -112,6 +112,12 @@ class PlatformRuntime:
     providers: dict[str, PlatformProviderRuntime]
 
 
+def _search_page_size(adapter: str, platform: str) -> int:
+    if adapter in {"everyinfra", "tikhub", "justoneapi"} and platform == "douyin":
+        return 10
+    return 20
+
+
 @dataclass(frozen=True)
 class Registry:
     providers: dict[str, ProviderRuntime]
@@ -203,6 +209,9 @@ class Registry:
                         "ready": option.ready,
                         "enabled": option.enabled,
                         "auto_eligible": option.auto_eligible,
+                        "search_page_size": _search_page_size(
+                            option.provider.adapter, platform.code
+                        ),
                         "search_cost_native": str(search.amount),
                         "search_currency": search.unit,
                         "search_cost_tokens": search.tokens(self.usd_cny, self.token_cny),

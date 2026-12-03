@@ -107,6 +107,7 @@ export function TaskDetailPage() {
   const [forceRefresh, setForceRefresh] = useState(false);
   const [forceRun, setForceRun] = useState(false);
   const [providerOverride, setProviderOverride] = useState("");
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [cancelOpen, setCancelOpen] = useState(false);
@@ -121,6 +122,7 @@ export function TaskDetailPage() {
     setForceRefresh(false);
     setForceRun(false);
     setProviderOverride("");
+    setShowDiagnostics(false);
     setConfirmOpen(false);
     setCancelOpen(false);
     setDeleteOpen(false);
@@ -311,7 +313,14 @@ export function TaskDetailPage() {
     settings?.platforms.find((item) => item.code === roundPlatform)?.providers ?? [];
   const providerValue = providerOverride || round?.provider || "auto";
   const rerunSearchCalls = (round?.keyword_details?.length ?? 0) * (round?.pages ?? 1);
-  const rerunUserCalls = round?.max_creators ?? rerunSearchCalls * 10;
+  const rerunTokensFor = (item: (typeof providerOptions)[number]) => {
+    const userCalls =
+      round?.max_creators ?? rerunSearchCalls * (item.search_page_size ?? 20);
+    return (
+      rerunSearchCalls * item.search_cost_tokens +
+      userCalls * item.user_cost_tokens
+    );
+  };
   const estimatedRerunTokens = (() => {
     const readyCandidates = providerOptions.filter((item) => item.ready && item.enabled);
     const candidates = providerValue === "auto"
@@ -319,16 +328,12 @@ export function TaskDetailPage() {
       : readyCandidates;
     const selected = providerValue === "auto"
       ? candidates.reduce<(typeof providerOptions)[number] | undefined>((best, item) => {
-          const total = rerunSearchCalls * item.search_cost_tokens + rerunUserCalls * item.user_cost_tokens;
-          const bestTotal = best
-            ? rerunSearchCalls * best.search_cost_tokens + rerunUserCalls * best.user_cost_tokens
-            : Number.POSITIVE_INFINITY;
+          const total = rerunTokensFor(item);
+          const bestTotal = best ? rerunTokensFor(best) : Number.POSITIVE_INFINITY;
           return total < bestTotal ? item : best;
         }, undefined)
       : candidates.find((item) => item.id === providerValue);
-    return selected
-      ? rerunSearchCalls * selected.search_cost_tokens + rerunUserCalls * selected.user_cost_tokens
-      : 0;
+    return selected ? rerunTokensFor(selected) : 0;
   })();
   const canCancel = isAdmin || (job?.created_by != null && job.created_by === user?.id);
   const running = job?.status === "running" || job?.status === "pending";
@@ -354,6 +359,13 @@ export function TaskDetailPage() {
         }${running ? " · 运行中每 2.5 秒自动刷新" : ""}`}
         actions={
           <>
+            <Button
+              variant="outline"
+              onClick={() => setShowDiagnostics((value) => !value)}
+              aria-expanded={showDiagnostics}
+            >
+              {showDiagnostics ? "收起诊断" : "运行诊断"}
+            </Button>
             <Button variant="outline" onClick={() => { void taskQuery.refetch(); void logQuery.refetch(); }}>
               刷新
             </Button>
@@ -458,6 +470,8 @@ export function TaskDetailPage() {
             )}
           </Section>
 
+          {showDiagnostics ? (
+            <>
           <Section
             title="运行日志"
             description={
@@ -575,6 +589,8 @@ export function TaskDetailPage() {
               </TableBody>
             </Table>
           </Section>
+            </>
+          ) : null}
         </div>
 
         <aside className="h-fit space-y-6 lg:sticky lg:top-20">

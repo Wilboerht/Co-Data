@@ -196,7 +196,7 @@ export const api = {
   createRound: (payload: CreateRoundPayload) =>
     request<{ round: Round; job_id: number | null }>("/rounds", {
       method: "POST",
-      body: JSON.stringify({ ...payload, start: true }),
+      body: JSON.stringify({ ...payload, start: payload.start ?? true }),
     }),
   runRound: (roundId: number, refreshUsers = false, force = false, provider?: string) =>
     request<{ job_id: number; job: Job | null }>(`/rounds/${roundId}/run`, {

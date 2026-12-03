@@ -37,6 +37,13 @@ export function NewRoundPage() {
   const { user } = useAuth();
   const { roundId, rounds, settings, refreshRounds, setRoundId } = useRound();
   const canCollect = user?.role === "admin" || Boolean(user?.can_collect);
+  const defaultProviderFor = (code: string) => {
+    const value = settings?.platforms.find((item) => item.code === code)?.default_provider;
+    if (!value || ["auto", "cheapest", "default"].includes(value)) {
+      return code === "xhs" ? "dataflow" : "auto";
+    }
+    return value;
+  };
   const keywordsQuery = useQuery({ queryKey: ["keywords"], queryFn: api.getKeywords });
   const [selected, setSelected] = useState<string[]>([]);
   const [newWords, setNewWords] = useState("");
@@ -44,7 +51,7 @@ export function NewRoundPage() {
   const [pages, setPages] = useState(1);
   const [maxCreators, setMaxCreators] = useState<number | null>(20);
   const [platform, setPlatform] = useState("xhs");
-  const [provider, setProvider] = useState("auto");
+  const [provider, setProvider] = useState("dataflow");
   const [roundName, setRoundName] = useState("");
   const [refreshUsers, setRefreshUsers] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -52,7 +59,10 @@ export function NewRoundPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const hasUnsavedChanges = Boolean(
     selected.length || newWords.trim() || vertical.trim() || roundName.trim() || refreshUsers ||
-    pages !== 1 || maxCreators !== 20 || platform !== "xhs" || provider !== "auto",
+    pages !== 1 ||
+      maxCreators !== 20 ||
+      platform !== "xhs" ||
+      provider !== defaultProviderFor(platform),
   );
 
   useUnsavedGuard(hasUnsavedChanges && !creating, "采集参数尚未提交，确定离开当前页面？");
@@ -73,19 +83,31 @@ export function NewRoundPage() {
   const platformConfig = settings?.platforms.find((item) => item.code === platform);
   const providerOptions = platformConfig?.providers ?? [];
   const searchCalls = words.length * pages;
-  const userCalls = maxCreators === null ? searchCalls * 10 : maxCreators;
+  const providerUserCalls = (item: (typeof providerOptions)[number]) =>
+    maxCreators === null
+      ? searchCalls * (item.search_page_size ?? 20)
+      : maxCreators;
   const automaticProvider = providerOptions
     .filter((item) => item.ready && item.enabled && item.auto_eligible !== false)
     .reduce<(typeof providerOptions)[number] | undefined>((best, item) => {
       if (!best) return item;
-      const total = searchCalls * item.search_cost_tokens + userCalls * item.user_cost_tokens;
-      const bestTotal = searchCalls * best.search_cost_tokens + userCalls * best.user_cost_tokens;
+      const total =
+        searchCalls * item.search_cost_tokens +
+        providerUserCalls(item) * item.user_cost_tokens;
+      const bestTotal =
+        searchCalls * best.search_cost_tokens +
+        providerUserCalls(best) * best.user_cost_tokens;
       return total < bestTotal ? item : best;
     }, undefined);
   const effectiveProviderId = provider === "auto" ? automaticProvider?.id : provider;
   const selectedProvider = providerOptions.find((item) => item.id === effectiveProviderId);
   const cost = selectedProvider?.search_cost_tokens ?? 0;
   const userCost = selectedProvider?.user_cost_tokens ?? cost;
+  const userCalls = selectedProvider
+    ? providerUserCalls(selectedProvider)
+    : maxCreators === null
+      ? searchCalls * 20
+      : maxCreators;
   const totalCalls = words.length === 0 ? 0 : searchCalls + userCalls;
   const tokens = words.length === 0 ? 0 : searchCalls * cost + userCalls * userCost;
   const estimatedYuan = tokens * yuanPerToken;
@@ -133,7 +155,7 @@ export function NewRoundPage() {
     setConfirmOpen(true);
   };
 
-  const createRound = async () => {
+  const createRound = async (start = true) => {
     if (!canCreate) {
       setError(validationMessage || "请检查表单");
       return;
@@ -151,11 +173,12 @@ export function NewRoundPage() {
         platform,
         provider,
         refresh_users: refreshUsers,
+        start,
       });
       await refreshRounds();
       await queryClient.invalidateQueries({ queryKey: ["keywords"] });
       setRoundId(result.round.id);
-      toast.success("采集轮次已创建");
+      toast.success(start ? "采集轮次已创建并开始运行" : "采集轮次已创建，可稍后运行");
       navigate(`/tasks/${result.round.id}`);
     } catch (err) {
       const message = err instanceof Error ? err.message : "创建失败";
@@ -275,7 +298,7 @@ export function NewRoundPage() {
                   value={platform}
                   onValueChange={(value) => {
                     setPlatform(value);
-                    setProvider("auto");
+                    setProvider(defaultProviderFor(value));
                   }}
                 >
                   <SelectTrigger className="w-full" aria-label="平台">
@@ -300,7 +323,7 @@ export function NewRoundPage() {
                     <SelectItem value="auto">自动（最便宜可用）</SelectItem>
                     {providerOptions.map((option) => (
                       <SelectItem key={option.id} value={option.id} disabled={!option.enabled || !option.ready}>
-                        {option.label} · {option.search_cost_native} {option.search_currency} ≈ {option.search_cost_tokens} token
+                        {option.label}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -331,7 +354,6 @@ export function NewRoundPage() {
                     value={pages}
                     onChange={(event) => setPages(Math.min(20, Math.max(1, Number(event.target.value) || 1)))}
                   />
-                  <p className="text-xs text-muted-foreground">{cost} token/页</p>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="max-creators">最多补全达人数</Label>
@@ -442,6 +464,15 @@ export function NewRoundPage() {
             <Button type="submit" className="hidden w-full lg:flex" disabled={!canCreate}>
               {creating ? "创建中…" : "创建并开始采集"}
             </Button>
+            <Button
+              type="button"
+              variant="outline"
+              className="hidden w-full lg:flex"
+              disabled={!canCreate}
+              onClick={() => void createRound(false)}
+            >
+              仅创建，稍后运行
+            </Button>
           </CardContent>
         </Card>
 
@@ -466,6 +497,15 @@ export function NewRoundPage() {
                 <p className="truncate text-xs text-destructive">{validationMessage}</p>
               ) : null}
             </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!canCreate}
+              onClick={() => void createRound(false)}
+            >
+              仅创建
+            </Button>
             <Button type="submit" disabled={!canCreate}>
               {creating ? "创建中…" : "创建采集"}
             </Button>

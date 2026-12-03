@@ -179,7 +179,7 @@ class PipelineTests(unittest.TestCase):
                 round_id, job_id=job_id
             )
 
-    def test_partial_search_failure_preserves_previous_snapshot(self) -> None:
+    def test_partial_search_failure_preserves_existing_creators(self) -> None:
         from codata.client import ProviderError
 
         class PartialAPI(FakeAPI):
@@ -213,13 +213,38 @@ class PipelineTests(unittest.TestCase):
             {row["user_id"] for row in self.db.creator_table(round_id)}, before
         )
         self.assertEqual(self.db.get_round(round_id)["latest_run_id"], first_run_id)
-        self.assertFalse(summary["snapshot_updated"])
+        self.assertTrue(summary["snapshot_updated"])
+        self.assertTrue(summary["partial_snapshot"])
         self.assertEqual(summary["search_failed_calls"], 1)
         self.assertEqual(second.user_calls, [])
-        self.assertIn("保留上一快照", self.db.latest_job(round_id)["stage"])
+        self.assertIn("已保存部分结果", self.db.latest_job(round_id)["stage"])
         self.assertEqual(
             self.db.round_summary(round_id)["notes"], first_summary["notes"]
         )
+
+    def test_partial_search_failure_keeps_successful_hits(self) -> None:
+        from codata.client import ProviderError
+
+        class PartialAPI(FakeAPI):
+            def xhs_search(self, keyword: str, page: int = 1):
+                self.search_calls += 1
+                if keyword == "护肤":
+                    raise ProviderError(None, "temporary", retryable=True)
+                return search_payload([search_item("n1", "u1", "u1")])
+
+        round_id = self.db.create_round(
+            ["咖啡", "护肤"], max_creators=None, category="测试"
+        )
+        summary = Pipeline(self.settings, self.db, api=PartialAPI()).run_round(round_id)
+
+        self.assertTrue(summary["snapshot_updated"])
+        self.assertTrue(summary["partial_snapshot"])
+        self.assertIsNone(self.db.get_round(round_id)["latest_run_id"])
+        self.assertEqual(
+            {row["user_id"] for row in self.db.creator_table(round_id)}, {"u1"}
+        )
+        self.assertEqual(self.db.round_summary(round_id)["notes"], 1)
+        self.assertIn("已保存部分结果", self.db.latest_job(round_id)["stage"])
 
     def test_pruned_enriched_creator_is_not_fetched_again(self) -> None:
         first = FakeAPI()

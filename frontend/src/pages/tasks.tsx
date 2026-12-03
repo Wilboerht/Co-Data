@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronRight, Plus, RotateCw } from "lucide-react";
+import { Plus, RotateCw } from "lucide-react";
 import { api } from "@/shared/api";
 import { fmtDateTime, fmtDuration, fmtNumber, shorten } from "@/shared/format";
 import { useAuth } from "@/shared/auth-context";
@@ -12,6 +12,13 @@ import { StatusBadge } from "@/components/status-badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Table,
@@ -40,12 +47,14 @@ function progressOf(item: TaskRow) {
 export function TasksPage() {
   const { user } = useAuth();
   const { refreshRounds } = useRound();
+  const navigate = useNavigate();
   const canCollect = user?.role === "admin" || Boolean(user?.can_collect);
   const isAdmin = user?.role === "admin";
   const [showArchived, setShowArchived] = useState(false);
   const [params, setParams] = useSearchParams();
   const roundParam = Number(params.get("round")) || null;
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("all");
 
   const tasksQuery = useQuery({
     queryKey: ["task-list", showArchived],
@@ -91,6 +100,10 @@ export function TasksPage() {
   const keyword = search.trim().toLowerCase();
   const filteredTasks = tasks.filter((item) => {
     if (roundParam !== null && item.id !== roundParam) return false;
+    const status = item.archived ? "archived" : item.job?.status ?? item.status;
+    if (statusFilter === "active" && !isActive(status)) return false;
+    if (statusFilter === "done" && status !== "done") return false;
+    if (statusFilter === "failed" && status !== "failed") return false;
     if (!keyword) return true;
     return `${item.name} ${item.keywords ?? ""}`.toLowerCase().includes(keyword);
   });
@@ -138,6 +151,17 @@ export function TasksPage() {
           aria-label="搜索采集轮次"
           className="h-8 w-full max-w-xs"
         />
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="h-8 w-[140px]" aria-label="筛选轮次状态">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">全部状态</SelectItem>
+            <SelectItem value="active">运行中</SelectItem>
+            <SelectItem value="done">已完成</SelectItem>
+            <SelectItem value="failed">失败</SelectItem>
+          </SelectContent>
+        </Select>
         {roundParam !== null ? (
           <Button
             variant="outline"
@@ -192,7 +216,7 @@ export function TasksPage() {
           description="点击轮次名称查看运行状态、日志和接口调用详情；花费按 token 计。"
           contentClassName="px-0"
         >
-          <Table className="min-w-[950px] table-fixed">
+          <Table className="min-w-[840px] table-fixed">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-[260px]">任务</TableHead>
@@ -202,7 +226,6 @@ export function TasksPage() {
                 <TableHead className="w-[80px] text-right">达人</TableHead>
                 <TableHead className="w-[90px] text-right">花费</TableHead>
                 <TableHead className="w-[180px]">时间</TableHead>
-                <TableHead className="w-[110px] text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -215,7 +238,11 @@ export function TasksPage() {
                   : job?.status_label ?? item.status_label;
                 const progress = progressOf(item);
                 return (
-                  <TableRow key={item.id} className="hover:bg-muted/50">
+                  <TableRow
+                    key={item.id}
+                    className="cursor-pointer hover:bg-muted/50"
+                    onClick={() => navigate(`/tasks/${item.id}`)}
+                  >
                     <TableCell className="font-medium">
                       <Link
                         to={`/tasks/${item.id}`}
@@ -273,14 +300,6 @@ export function TasksPage() {
                           已运行 {fmtDuration(item.started_at ?? item.created_at, null)}
                         </span>
                       ) : null}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button asChild variant="ghost" size="sm">
-                        <Link to={`/tasks/${item.id}`} aria-label={`查看 ${item.name} 详情`}>
-                          查看
-                          <ChevronRight className="size-4" />
-                        </Link>
-                      </Button>
                     </TableCell>
                   </TableRow>
                 );
