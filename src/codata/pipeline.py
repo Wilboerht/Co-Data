@@ -242,6 +242,57 @@ class Pipeline:
             registry.resolve(platform, "auto")
         return [build_provider(self.settings, option, platform) for option in options]
 
+    def _finish_completed_target(
+        self,
+        round_id: int,
+        round_row: dict[str, Any],
+        job_id: int,
+        target_new: int,
+        target_enriched: int,
+    ) -> dict[str, Any]:
+        job_cost = self.db.sum_job_cost(job_id)
+        round_cost = self.db.sum_round_cost(round_id)
+        self.db.update_job(job_id, progress_done=1, progress_total=1)
+        if not self.db.finish_job(
+            job_id,
+            round_id,
+            status="done",
+            stage="完成（目标已完成，无需继续采集）",
+            progress_done=1,
+            cost=job_cost,
+            round_cost=round_cost,
+            finished_at=utc_now(),
+        ):
+            raise JobCancelled("任务已取消")
+        summary = {
+            "round_id": round_id,
+            "provider": str(round_row.get("provider") or "auto"),
+            "keywords": len(self.db.get_round_keywords(round_id)),
+            "notes": self.db.round_summary(round_id)["notes"],
+            "authors": 0,
+            "creators": self.db.round_metrics(round_id)["creators"],
+            "enriched": 0,
+            "failed_calls": 0,
+            "search_failed_calls": 0,
+            "search_complete": True,
+            "collection_mode": "target_new",
+            "target_new": target_new,
+            "target_enriched": target_enriched,
+            "new_creators": 0,
+            "target_reached": True,
+            "partial_snapshot": False,
+            "snapshot_updated": False,
+            "failed_cost_estimate": 0,
+            "cost_tokens": round_cost,
+            "job_cost_tokens": job_cost,
+            "leads_matched": 0,
+            "leads_updated": 0,
+            "leads_ambiguous": 0,
+            "leads_suggested": 0,
+            "estimate": {},
+        }
+        return summary
+
     def _run(
         self,
         round_id: int,
@@ -268,6 +319,10 @@ class Pipeline:
         target_enriched_before = (
             self.db.target_new_count(round_id) if target_new is not None else 0
         )
+        if target_new is not None and target_enriched_before >= target_new:
+            return self._finish_completed_target(
+                round_id, round_row, job_id, target_new, target_enriched_before
+            )
         existing_creator_ids = (
             self.db.existing_creator_keys(platform) if target_new is not None else set()
         )

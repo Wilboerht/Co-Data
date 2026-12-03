@@ -205,6 +205,7 @@ class ConnectionMixin:
         self._migrate_email_v28(current)
         self._migrate_email_v29(current)
         self._migrate_email_v30(current)
+        self._ensure_current_compat_columns()
         self._ensure_creator_round_added_at()
         self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
         self._record_schema_migration(
@@ -295,6 +296,21 @@ class ConnectionMixin:
                     "ALTER TABLE rounds ADD COLUMN provider_fallback "
                     "INTEGER NOT NULL DEFAULT 1"
                 )
+            self._conn.execute(
+                """
+                UPDATE creator_rounds SET target_new = 1
+                WHERE target_new = 0
+                  AND round_id IN (
+                      SELECT id FROM rounds WHERE collection_mode = 'target_new'
+                  )
+                  AND EXISTS (
+                      SELECT 1 FROM creators c
+                      WHERE c.platform = creator_rounds.platform
+                        AND c.user_id = creator_rounds.user_id
+                        AND c.fetched_at IS NOT NULL
+                  )
+                """
+            )
             hit_columns = {
                 row["name"]
                 for row in self._conn.execute("PRAGMA table_info(note_hits)").fetchall()

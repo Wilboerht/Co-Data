@@ -80,7 +80,7 @@ class JobBusyError(RuntimeError):
     """A round already has a pending or running job."""
 
 
-SCHEMA_VERSION = 30
+SCHEMA_VERSION = 31
 
 LEAD_IDENTITY_STATUSES = {"unverified", "verified", "mismatch", "not_found"}
 
