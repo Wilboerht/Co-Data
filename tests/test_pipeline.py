@@ -126,6 +126,48 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(job["status"], "done")
         self.assertEqual(job["cost"], 90)
 
+    def test_target_new_mode_dedupes_against_existing_creators(self) -> None:
+        class TargetAPI(FakeAPI):
+            def __init__(self) -> None:
+                super().__init__()
+                self.search_result = search_payload(
+                    [
+                        search_item("n1", "existing", "已有达人"),
+                        search_item("n2", "new1", "新达人1"),
+                        search_item("n3", "new2", "新达人2"),
+                        search_item("n4", "new3", "新达人3"),
+                    ]
+                )
+                self.users = {
+                    "new1": user_payload("new1", "新达人1", fans=1000),
+                    "new2": user_payload("new2", "新达人2", fans=2000),
+                    "new3": user_payload("new3", "新达人3", fans=3000),
+                }
+
+        self.db.upsert_creator_basic(
+            {"platform": "xhs", "user_id": "existing", "nickname": "已有达人"}
+        )
+        round_id = self.db.create_round(
+            ["咖啡"],
+            pages=3,
+            max_creators=2,
+            category="咖啡",
+            collection_mode="target_new",
+        )
+        api = TargetAPI()
+        summary = Pipeline(self.settings, self.db, api=api).run_round(round_id)
+
+        self.assertEqual(api.search_calls, 3)
+        self.assertEqual(sorted(api.user_calls), ["new1", "new2"])
+        self.assertTrue(summary["target_reached"])
+        self.assertEqual(summary["new_creators"], 3)
+        self.assertEqual(
+            {row["user_id"] for row in self.db.creator_table(round_id)},
+            {"new1", "new2"},
+        )
+        self.assertIsNone(self.db.get_creator("xhs", "new3"))
+        self.assertIn("目标达成", self.db.latest_job(round_id)["stage"])
+
     def test_run_round_matches_existing_leads(self) -> None:
         lead_id = self.db.create_lead(
             platform="xhs", nickname="线索昵称", account_id="u1"

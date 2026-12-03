@@ -274,6 +274,11 @@ class ConnectionMixin:
                 self._conn.execute(
                     "ALTER TABLE rounds ADD COLUMN latest_run_id INTEGER"
                 )
+            if "collection_mode" not in round_columns:
+                self._conn.execute(
+                    "ALTER TABLE rounds ADD COLUMN collection_mode "
+                    "TEXT NOT NULL DEFAULT 'pages'"
+                )
             hit_columns = {
                 row["name"]
                 for row in self._conn.execute("PRAGMA table_info(note_hits)").fetchall()

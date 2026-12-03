@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS rounds (
     max_creators INTEGER,
     platform TEXT NOT NULL DEFAULT 'xhs',
     provider TEXT NOT NULL DEFAULT 'auto',
+    collection_mode TEXT NOT NULL DEFAULT 'pages',
     started_at TEXT,
     finished_at TEXT,
     cost_tokens INTEGER NOT NULL DEFAULT 0,

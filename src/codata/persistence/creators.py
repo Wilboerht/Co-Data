@@ -160,6 +160,37 @@ class CreatorsMixin:
                 (round_id, platform, note_id, keyword, page, rank, run_id),
             )
 
+    def discard_unattempted_note_hits(
+        self,
+        round_id: int,
+        run_id: int,
+        keep_user_ids: Iterable[str],
+    ) -> int:
+        keep = sorted({str(value) for value in keep_user_ids if value})
+        if not keep:
+            with self._conn:
+                cur = self._conn.execute(
+                    "DELETE FROM note_hits WHERE round_id = ? AND last_run_id = ?",
+                    (round_id, run_id),
+                )
+            return max(0, cur.rowcount)
+        placeholders = ",".join("?" for _ in keep)
+        with self._conn:
+            cur = self._conn.execute(
+                f"""
+                DELETE FROM note_hits
+                WHERE round_id = ? AND last_run_id = ?
+                  AND NOT EXISTS (
+                      SELECT 1 FROM notes n
+                      WHERE n.platform = note_hits.platform
+                        AND n.note_id = note_hits.note_id
+                        AND n.author_id IN ({placeholders})
+                  )
+                """,
+                (round_id, run_id, *keep),
+            )
+        return max(0, cur.rowcount)
+
     def remap_note_authors(
         self,
         platform: str,
@@ -382,6 +413,18 @@ class CreatorsMixin:
             "SELECT * FROM creators WHERE platform = ? AND user_id = ?", (platform, user_id)
         ).fetchone()
         return dict(row) if row else None
+
+    def existing_creator_keys(self, platform: str) -> set[str]:
+        rows = self._conn.execute(
+            "SELECT user_id AS key FROM creators WHERE platform = ? "
+            "UNION SELECT red_id AS key FROM creators "
+            "WHERE platform = ? AND red_id IS NOT NULL AND red_id <> '' "
+            "UNION SELECT user_id AS key FROM creator_rounds WHERE platform = ? "
+            "UNION SELECT account_id AS key FROM creator_rounds "
+            "WHERE platform = ? AND account_id IS NOT NULL AND account_id <> ''",
+            (platform, platform, platform, platform),
+        ).fetchall()
+        return {str(row["key"]) for row in rows}
 
     def _creator_exists(self, platform: str, user_id: str) -> bool:
         if self._conn.execute(

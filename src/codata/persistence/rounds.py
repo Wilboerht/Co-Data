@@ -92,6 +92,7 @@ class RoundsMixin:
         categories: dict[str, str] | None = None,
         platform: str = "xhs",
         provider: str = "auto",
+        collection_mode: str = "pages",
     ) -> int:
         words = []
         for word in keyword_words:
@@ -104,6 +105,11 @@ class RoundsMixin:
         if max_creators is not None and int(max_creators) <= 0:
             max_creators = None
         category = (category or "").strip() or None
+        collection_mode = str(collection_mode or "pages").strip().lower()
+        if collection_mode not in {"pages", "target_new"}:
+            raise ValueError("无效的采集模式")
+        if collection_mode == "target_new" and max_creators is None:
+            raise ValueError("目标新增达人模式需要填写目标人数")
 
         now = utc_now()
         if not name:
@@ -122,10 +128,20 @@ class RoundsMixin:
             cur = self._conn.execute(
                 """
                 INSERT INTO rounds
-                (name, category, status, pages, max_creators, platform, provider, created_at)
-                VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)
+                (name, category, status, pages, max_creators, platform, provider,
+                 collection_mode, created_at)
+                VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?)
                 """,
-                (name, category, pages, max_creators, platform, provider, now),
+                (
+                    name,
+                    category,
+                    pages,
+                    max_creators,
+                    platform,
+                    provider,
+                    collection_mode,
+                    now,
+                ),
             )
             round_id = int(cur.lastrowid)
             for word in words:

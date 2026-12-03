@@ -140,6 +140,7 @@ class CreateRoundRequest(BaseModel):
     name: str | None = Field(None, max_length=100)
     platform: str = Field("xhs", min_length=1, max_length=20)
     provider: str = Field("auto", min_length=1, max_length=20)
+    collection_mode: str = Field("pages", pattern="^(pages|target_new)$")
     refresh_users: bool = False
     start: bool = True
 

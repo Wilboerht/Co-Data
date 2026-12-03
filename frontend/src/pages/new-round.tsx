@@ -23,10 +23,11 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 
 const DEFAULT_YUAN_PER_TOKEN = 0.001;
+const DEFAULT_TARGET_PAGES = 10;
 
 function wordsOf(value: string) {
   return value
-    .split(/[,，、;；\s]+/)
+    .split(/[,，、;；\r\n]+/)
     .map((item) => item.trim())
     .filter(Boolean);
 }
@@ -49,9 +50,11 @@ export function NewRoundPage() {
   const [newWords, setNewWords] = useState("");
   const [vertical, setVertical] = useState("");
   const [pages, setPages] = useState(1);
+  const [targetPages, setTargetPages] = useState(DEFAULT_TARGET_PAGES);
   const [maxCreators, setMaxCreators] = useState<number | null>(20);
   const [platform, setPlatform] = useState("xhs");
   const [provider, setProvider] = useState("dataflow");
+  const [collectionMode, setCollectionMode] = useState<"pages" | "target_new">("target_new");
   const [roundName, setRoundName] = useState("");
   const [refreshUsers, setRefreshUsers] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -60,7 +63,9 @@ export function NewRoundPage() {
   const hasUnsavedChanges = Boolean(
     selected.length || newWords.trim() || vertical.trim() || roundName.trim() || refreshUsers ||
     pages !== 1 ||
+      targetPages !== DEFAULT_TARGET_PAGES ||
       maxCreators !== 20 ||
+      collectionMode !== "target_new" ||
       platform !== "xhs" ||
       provider !== defaultProviderFor(platform),
   );
@@ -82,7 +87,8 @@ export function NewRoundPage() {
   const yuanPerToken = settings?.token_cny ?? DEFAULT_YUAN_PER_TOKEN;
   const platformConfig = settings?.platforms.find((item) => item.code === platform);
   const providerOptions = platformConfig?.providers ?? [];
-  const searchCalls = words.length * pages;
+  const effectivePages = collectionMode === "target_new" ? targetPages : pages;
+  const searchCalls = words.length * effectivePages;
   const providerUserCalls = (item: (typeof providerOptions)[number]) =>
     maxCreators === null
       ? searchCalls * (item.search_page_size ?? 20)
@@ -101,6 +107,7 @@ export function NewRoundPage() {
     }, undefined);
   const effectiveProviderId = provider === "auto" ? automaticProvider?.id : provider;
   const selectedProvider = providerOptions.find((item) => item.id === effectiveProviderId);
+  const pageSize = selectedProvider?.search_page_size ?? 20;
   const cost = selectedProvider?.search_cost_tokens ?? 0;
   const userCost = selectedProvider?.user_cost_tokens ?? cost;
   const userCalls = selectedProvider
@@ -126,10 +133,15 @@ export function NewRoundPage() {
               ? "垂类最多 40 个字符"
               : roundName.trim().length > 100
                 ? "轮次名称最多 100 个字符"
-                : pages < 1 || pages > 20
-                  ? "页码需在 1 到 20 之间"
+                : collectionMode === "target_new" &&
+                    (maxCreators === null || maxCreators < 1)
+                  ? "目标新增达人模式需要填写目标人数"
+                  : effectivePages < 1 || effectivePages > 20
+                    ? "页码需在 1 到 20 之间"
                   : !credentialsOk
-                    ? "当前平台没有可用的采集服务商，请先在设置中配置"
+                    ? provider === "auto"
+                      ? "当前平台没有可用的采集服务商，请先在设置中配置"
+                      : `服务商「${selectedProvider?.label ?? provider}」未配置或未启用，请切换服务商`
                     : "";
   const canCreate = !validationMessage && !creating;
   const providerLabel =
@@ -167,11 +179,12 @@ export function NewRoundPage() {
       const result = await api.createRound({
         keywords: words,
         category: vertical.trim() || null,
-        pages,
+        pages: effectivePages,
         max_creators: maxCreators,
         name: roundName.trim() || null,
         platform,
         provider,
+        collection_mode: collectionMode,
         refresh_users: refreshUsers,
         start,
       });
@@ -342,21 +355,67 @@ export function NewRoundPage() {
 
           <Section title="采集设置">
             <div className="space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label>采集模式</Label>
+                <Select
+                  value={collectionMode}
+                  onValueChange={(value) =>
+                    setCollectionMode(value as "pages" | "target_new")
+                  }
+                >
+                  <SelectTrigger className="w-full" aria-label="采集模式">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="pages">固定页数模式</SelectItem>
+                    <SelectItem value="target_new">
+                      目标新增达人模式（全库去重）
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {collectionMode === "pages"
+                    ? "按固定页数搜索并去重；成本和时间更容易预估。"
+                    : "只统计全库尚未出现的新达人；搜索完成后补全，补全成功达到目标即停止。搜索上限可在高级选项中调整。"}
+                </p>
+              </div>
+              <div
+                className={
+                  collectionMode === "pages"
+                    ? "grid gap-4 sm:grid-cols-2"
+                    : "grid gap-4"
+                }
+              >
+                {collectionMode === "pages" ? (
+                  <div className="space-y-2">
+                    <Label htmlFor="pages">每个关键词搜索页数</Label>
+                    <Input
+                      id="pages"
+                      name="pages"
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={pages}
+                      onChange={(event) =>
+                        setPages(
+                          Math.min(
+                            20,
+                            Math.max(1, Number(event.target.value) || 1),
+                          ),
+                        )
+                      }
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      每页约 {pageSize} 条笔记；页数越多，采集范围越大，费用越高。
+                    </p>
+                  </div>
+                ) : null}
                 <div className="space-y-2">
-                  <Label htmlFor="pages">每个关键词页数</Label>
-                  <Input
-                    id="pages"
-                    name="pages"
-                    type="number"
-                    min={1}
-                    max={20}
-                    value={pages}
-                    onChange={(event) => setPages(Math.min(20, Math.max(1, Number(event.target.value) || 1)))}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="max-creators">最多补全达人数</Label>
+                  <Label htmlFor="max-creators">
+                    {collectionMode === "pages"
+                      ? "最多补全达人数"
+                      : "目标新增达人数"}
+                  </Label>
                   <Input
                     id="max-creators"
                     name="max-creators"
@@ -378,7 +437,11 @@ export function NewRoundPage() {
                       );
                     }}
                   />
-                  <p className="text-xs text-muted-foreground">留空表示不限制。</p>
+                  <p className="text-xs text-muted-foreground">
+                    {collectionMode === "pages"
+                      ? "从搜索结果中最多补全多少位达人的完整资料；留空表示不限制。"
+                      : "只计算补全成功的、全库未出现过的新达人，必须填写。"}
+                  </p>
                 </div>
               </div>
               <div className="grid gap-4 sm:grid-cols-2">
@@ -413,14 +476,47 @@ export function NewRoundPage() {
                   />
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-4 border-t pt-4">
-                <Label htmlFor="refresh-users">强制刷新达人资料</Label>
-                <Switch
-                  id="refresh-users"
-                  checked={refreshUsers}
-                  onCheckedChange={setRefreshUsers}
-                />
-              </div>
+              <details className="border-t pt-3">
+                <summary className="w-fit cursor-pointer text-sm text-muted-foreground hover:text-foreground">
+                  高级选项
+                </summary>
+                {collectionMode === "target_new" ? (
+                  <div className="mb-3 space-y-2">
+                    <Label htmlFor="target-pages">搜索页数上限（每词）</Label>
+                    <Input
+                      id="target-pages"
+                      type="number"
+                      min={1}
+                      max={20}
+                      value={targetPages}
+                      onChange={(event) =>
+                        setTargetPages(
+                          Math.min(
+                            20,
+                            Math.max(1, Number(event.target.value) || 1),
+                          ),
+                        )
+                      }
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      默认 {DEFAULT_TARGET_PAGES} 页，仅用于防止为了凑目标无限搜索。
+                    </p>
+                  </div>
+                ) : null}
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <Label htmlFor="refresh-users">强制刷新达人资料</Label>
+                    <p className="text-xs text-muted-foreground">
+                      忽略缓存重新补全，会增加接口调用和费用。
+                    </p>
+                  </div>
+                  <Switch
+                    id="refresh-users"
+                    checked={refreshUsers}
+                    onCheckedChange={setRefreshUsers}
+                  />
+                </div>
+              </details>
             </div>
           </Section>
         </div>
@@ -429,7 +525,11 @@ export function NewRoundPage() {
           <CardContent className="space-y-4">
             <div className="space-y-1">
               <h2 className="text-sm font-semibold">本轮预算</h2>
-              <p className="text-xs text-muted-foreground">按上限估算</p>
+              <p className="text-xs text-muted-foreground">
+                {collectionMode === "target_new"
+                  ? "按目标人数估算，补全失败重试可能略增"
+                  : "按上限估算"}
+              </p>
             </div>
             <div className="space-y-1">
               <p className="text-xs text-muted-foreground">预估 token</p>
@@ -452,11 +552,12 @@ export function NewRoundPage() {
             </div>
             <dl className="space-y-2 border-t pt-3 text-sm">
               <div className="flex justify-between gap-2"><dt className="text-muted-foreground">垂类</dt><dd className="max-w-[70%] truncate">{vertical.trim() || "未填写"}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">模式</dt><dd>{collectionMode === "pages" ? "固定页数模式" : "目标新增模式"}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-muted-foreground">关键词</dt><dd className="tabular-nums">{words.length}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">搜索调用</dt><dd className="tabular-nums">{words.length === 0 ? 0 : searchCalls}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">补全调用</dt><dd className="tabular-nums">{words.length === 0 ? 0 : userCalls}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">页数 / 词</dt><dd className="tabular-nums">{pages}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">缓存策略</dt><dd>{refreshUsers ? "强制刷新" : "优先使用缓存"}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">最多搜索页数</dt><dd className="tabular-nums">{words.length === 0 ? 0 : searchCalls}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">{collectionMode === "pages" ? "最多补全人数" : "目标新增人数"}</dt><dd className="tabular-nums">{words.length === 0 ? 0 : userCalls}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">每词页数</dt><dd className="tabular-nums">{effectivePages}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">达人资料缓存</dt><dd>{refreshUsers ? "强制重新抓取" : "优先复用已有资料"}</dd></div>
             </dl>
             {!canCreate && validationMessage ? (
               <p className="text-xs text-destructive">{validationMessage}</p>
@@ -531,20 +632,32 @@ export function NewRoundPage() {
               <span className="min-w-0 flex-1 break-words">{words.join("、")}</span>
             </div>
             <div className="flex gap-3">
+              <span className="w-20 shrink-0 text-muted-foreground">采集模式</span>
+              <span>
+                {collectionMode === "pages"
+                  ? "固定页数"
+                  : "目标新增达人（全库去重）"}
+              </span>
+            </div>
+            <div className="flex gap-3">
               <span className="w-20 shrink-0 text-muted-foreground">平台 / 服务商</span>
               <span>{platformConfig?.label ?? platform} · {providerLabel}</span>
             </div>
             <div className="flex gap-3">
               <span className="w-20 shrink-0 text-muted-foreground">采集范围</span>
-              <span>{pages} 页 / 词 · 最多补全 {maxCreators === null ? "不限" : `${maxCreators} 位`}</span>
+              <span>
+                {collectionMode === "pages"
+                  ? `${effectivePages} 页 / 词 · 最多补全 ${maxCreators === null ? "不限" : `${maxCreators} 位`}`
+                  : `${effectivePages} 页 / 词上限 · 目标新增 ${maxCreators ?? "—"} 位`}
+              </span>
             </div>
             <div className="flex gap-3">
               <span className="w-20 shrink-0 text-muted-foreground">轮次名称</span>
               <span className="min-w-0 flex-1 break-words">{roundName.trim() || "自动生成"}</span>
             </div>
             <div className="flex gap-3">
-              <span className="w-20 shrink-0 text-muted-foreground">缓存策略</span>
-              <span>{refreshUsers ? "强制刷新" : "优先使用缓存"}</span>
+              <span className="w-20 shrink-0 text-muted-foreground">达人资料缓存</span>
+              <span>{refreshUsers ? "强制重新抓取" : "优先复用已有资料"}</span>
             </div>
             <div className="flex gap-3 border-t pt-2">
               <span className="w-20 shrink-0 text-muted-foreground">预估消耗</span>

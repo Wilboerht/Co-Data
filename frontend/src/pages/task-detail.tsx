@@ -749,9 +749,23 @@ export function TaskDetailPage() {
                 <dd className="min-w-0 truncate text-right">{round?.category || "—"}</dd>
               </div>
               <div className="flex items-center justify-between gap-3">
+                <dt className="shrink-0 text-muted-foreground">采集模式</dt>
+                <dd>
+                  {round?.collection_mode === "target_new"
+                    ? "目标新增达人"
+                    : "固定页数"}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-3">
                 <dt className="shrink-0 text-muted-foreground">每词页数</dt>
                 <dd className="tabular-nums">{round?.pages ?? "—"}</dd>
               </div>
+              {round?.collection_mode === "target_new" ? (
+                <div className="flex items-center justify-between gap-3">
+                  <dt className="shrink-0 text-muted-foreground">目标新增</dt>
+                  <dd className="tabular-nums">{round.max_creators ?? "—"} 位</dd>
+                </div>
+              ) : null}
               <div className="flex items-center justify-between gap-3">
                 <dt className="shrink-0 text-muted-foreground">候选达人</dt>
                 <dd className="tabular-nums">{fmtNumber(summary?.creators)}</dd>

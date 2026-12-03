@@ -78,6 +78,7 @@ def _round_dict(row: dict[str, Any]) -> dict[str, Any]:
                 "finished_at",
                 "archived_at",
                 "archived",
+                "collection_mode",
             )
         } | {"name": ""}
     return payload

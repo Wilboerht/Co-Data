@@ -222,6 +222,15 @@ class Pipeline:
         pages = int(round_row.get("pages") or 1)
         max_creators = round_row.get("max_creators")
         max_creators = int(max_creators) if max_creators else None
+        collection_mode = str(round_row.get("collection_mode") or "pages")
+        target_new = max_creators if collection_mode == "target_new" else None
+        if collection_mode == "target_new" and target_new is None:
+            raise ValueError("目标新增达人模式需要填写目标人数")
+        existing_creator_ids = (
+            self.db.existing_creator_keys(platform) if target_new is not None else set()
+        )
+        new_creator_ids: set[str] = set()
+        attempted_new_ids: set[str] = set()
         previous_creators = int(self.db.round_summary(round_id).get("creators") or 0)
 
         candidates = self._provider_candidates(platform, requested)
@@ -274,9 +283,9 @@ class Pipeline:
         search_total = sum(int(row.get("pages") or pages) for row in keywords)
         self.db.update_job(
             job_id,
-            stage="搜索笔记",
+            stage="搜索新增达人" if target_new is not None else "搜索笔记",
             progress_done=0,
-            progress_total=search_total,
+            progress_total=target_new if target_new is not None else search_total,
         )
 
         done = 0
@@ -284,6 +293,7 @@ class Pipeline:
         search_failures = 0
         consecutive_failures = 0
         hit_count = 0
+        target_reached = False
         for row in keywords:
             word = row["word"]
             keyword_pages = int(row.get("pages") or pages)
@@ -340,7 +350,21 @@ class Pipeline:
                         if author:
                             self.db.upsert_creator_basic(author, commit=False)
                         self.db.upsert_note(note, commit=False)
-                        if note.get("author_id"):
+                        author_id = str(
+                            note.get("author_id")
+                            or (author or {}).get("user_id")
+                            or ""
+                        )
+                        include_hit = bool(author_id)
+                        if target_new is not None and author_id:
+                            if author_id in existing_creator_ids:
+                                include_hit = False
+                            elif author_id in new_creator_ids:
+                                include_hit = True
+                            else:
+                                new_creator_ids.add(author_id)
+                                include_hit = True
+                        if include_hit:
                             self.db.add_note_hit(
                                 round_id,
                                 note["platform"],
@@ -354,7 +378,18 @@ class Pipeline:
                             hit_count += 1
                 done += 1
                 consecutive_failures = 0
-                self.db.update_job(job_id, progress_done=done)
+                if target_new is not None:
+                    self.db.update_job(
+                        job_id,
+                        stage=(
+                            f"搜索新增达人 · 已发现 "
+                            f"{len(new_creator_ids)} · 目标 {target_new}"
+                        ),
+                        progress_done=min(len(new_creator_ids), target_new),
+                        progress_total=target_new,
+                    )
+                else:
+                    self.db.update_job(job_id, progress_done=done)
                 print(f"[search] {word} 第 {page} 页: {len(items)} 条")
                 if response.has_more is False or not items:
                     break
@@ -366,7 +401,11 @@ class Pipeline:
         stats = self.db.round_author_stats(round_id, run_id=job_id)
         to_fetch: list[dict[str, Any]] = []
         for entry in stats:
-            if max_creators is not None and len(to_fetch) >= max_creators:
+            if (
+                target_new is None
+                and max_creators is not None
+                and len(to_fetch) >= max_creators
+            ):
                 break
             if not refresh_users and self.db.creator_is_fresh(
                 entry["platform"], entry["user_id"], self.settings.cache_days
@@ -395,6 +434,8 @@ class Pipeline:
                 and str(user_id).strip().isdigit()
                 and bool(getattr(provider, "supports_profile_by_id", False))
             )
+            if target_new is not None:
+                attempted_new_ids.add(str(user_id))
             try:
                 payload = self._call(
                     round_id,
@@ -419,6 +460,7 @@ class Pipeline:
                 self.db.upsert_creator(creator)
                 resolved_user_id = str(creator.get("user_id") or "")
                 if numeric_uid and resolved_user_id and resolved_user_id != user_id:
+                    attempted_new_ids.add(resolved_user_id)
                     remapped = self.db.remap_note_authors(
                         platform_code, user_id, resolved_user_id
                     )
@@ -455,6 +497,14 @@ class Pipeline:
             done += 1
             self.db.update_job(job_id, progress_done=done)
             entry_index += 1
+            if target_new is not None and enriched >= target_new:
+                target_reached = True
+                break
+
+        if target_new is not None:
+            self.db.discard_unattempted_note_hits(
+                round_id, job_id, attempted_new_ids
+            )
 
         search_complete = search_failures == 0
         self._check_active(job_id)
@@ -464,10 +514,12 @@ class Pipeline:
             not empty_snapshot and (search_complete or partial_snapshot)
         )
         if snapshot_updated:
-            if search_complete:
+            if search_complete and target_new is None:
                 self.db.prune_snapshot_creators(round_id, job_id)
             self.db.refresh_creator_rounds(round_id, run_id=job_id)
-            if max_creators is not None:
+            if target_new is not None:
+                self.db.cleanup_orphans()
+            elif max_creators is not None:
                 self.db.prune_round_creators(round_id, max_creators)
                 self.db.cleanup_orphans()
             rows = self.db.round_metrics(round_id)["creators"]
@@ -492,7 +544,20 @@ class Pipeline:
         self._check_active(job_id)
         round_cost = self.db.sum_round_cost(round_id)
         job_cost = self.db.sum_job_cost(job_id)
-        if empty_snapshot:
+        new_creator_count = len(new_creator_ids)
+        target_reached = target_new is not None and enriched >= target_new
+        if target_new is not None:
+            target_label = (
+                f"补全成功 {enriched} / {target_new}"
+                f"（发现 {new_creator_count}）"
+            )
+            if target_reached:
+                stage = f"完成（目标达成：{target_label}）"
+            elif hit_count:
+                stage = f"完成（未达目标：{target_label}，已保存新增结果）"
+            else:
+                stage = f"完成（未达目标：{target_label}）"
+        elif empty_snapshot:
             stage = "完成（本次无搜索结果，已保留上一快照）"
         elif partial_snapshot:
             stage = f"完成（搜索失败 {search_failures} 次，已保存部分结果）"
@@ -518,7 +583,7 @@ class Pipeline:
             if requested not in {"auto", "cheapest", "default"}
             else requested,
         }
-        if snapshot_updated and search_complete:
+        if snapshot_updated and search_complete and target_new is None:
             updates["latest_run_id"] = job_id
         self.db.update_round(round_id, **updates)
 
@@ -533,6 +598,12 @@ class Pipeline:
             "failed_calls": failures,
             "search_failed_calls": search_failures,
             "search_complete": search_complete,
+            "collection_mode": collection_mode,
+            "target_new": target_new,
+            "new_creators": new_creator_count,
+            "target_reached": target_reached
+            if target_new is not None
+            else None,
             "partial_snapshot": partial_snapshot,
             "snapshot_updated": snapshot_updated,
             "failed_cost_estimate": self.db.sum_failed_estimate(job_id),
