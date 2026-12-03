@@ -32,6 +32,7 @@ export interface Round {
   platform_label: string;
   provider: string;
   provider_label: string;
+  provider_fallback: boolean;
   collection_mode: "pages" | "target_new";
   started_at: string | null;
   finished_at: string | null;
@@ -913,6 +914,7 @@ export interface CreateRoundPayload {
   name?: string | null;
   platform: string;
   provider: string;
+  provider_fallback: boolean;
   collection_mode: "pages" | "target_new";
   refresh_users: boolean;
   start?: boolean;

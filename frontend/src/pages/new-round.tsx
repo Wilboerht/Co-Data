@@ -54,6 +54,7 @@ export function NewRoundPage() {
   const [maxCreators, setMaxCreators] = useState<number | null>(20);
   const [platform, setPlatform] = useState("xhs");
   const [provider, setProvider] = useState("dataflow");
+  const [providerFallback, setProviderFallback] = useState(true);
   const [collectionMode, setCollectionMode] = useState<"pages" | "target_new">("target_new");
   const [roundName, setRoundName] = useState("");
   const [refreshUsers, setRefreshUsers] = useState(false);
@@ -67,7 +68,8 @@ export function NewRoundPage() {
       maxCreators !== 20 ||
       collectionMode !== "target_new" ||
       platform !== "xhs" ||
-      provider !== defaultProviderFor(platform),
+      provider !== defaultProviderFor(platform) ||
+      !providerFallback,
   );
 
   useUnsavedGuard(hasUnsavedChanges && !creating, "采集参数尚未提交，确定离开当前页面？");
@@ -184,6 +186,7 @@ export function NewRoundPage() {
         name: roundName.trim() || null,
         platform,
         provider,
+        provider_fallback: providerFallback,
         collection_mode: collectionMode,
         refresh_users: refreshUsers,
         start,
@@ -444,26 +447,31 @@ export function NewRoundPage() {
                   </p>
                 </div>
               </div>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="round-vertical">
-                    垂类 <span className="text-destructive" aria-hidden="true">*</span>
-                    <span className="sr-only">必填</span>
-                  </Label>
-                  <Input
-                    id="round-vertical"
-                    name="round-vertical"
-                    autoComplete="off"
-                    spellCheck={false}
-                    maxLength={40}
-                    required
-                    value={vertical}
-                    onChange={(event) => setVertical(event.target.value)}
-                    placeholder="例如：护肤、咖啡"
-                  />
-                  <p className="text-xs text-muted-foreground">用于轮次归类、结果统计和后续复用。</p>
-                </div>
-                <div className="space-y-2">
+              <div className="space-y-2">
+                <Label htmlFor="round-vertical">
+                  垂类 <span className="text-destructive" aria-hidden="true">*</span>
+                  <span className="sr-only">必填</span>
+                </Label>
+                <Input
+                  id="round-vertical"
+                  name="round-vertical"
+                  autoComplete="off"
+                  spellCheck={false}
+                  maxLength={40}
+                  required
+                  value={vertical}
+                  onChange={(event) => setVertical(event.target.value)}
+                  placeholder="例如：护肤、咖啡"
+                />
+                <p className="text-xs text-muted-foreground">
+                  用于轮次归类、结果统计和后续复用。
+                </p>
+              </div>
+              <details className="border-t pt-3">
+                <summary className="w-fit cursor-pointer text-sm text-muted-foreground hover:text-foreground">
+                  高级选项
+                </summary>
+                <div className="mt-3 mb-3 space-y-2">
                   <Label htmlFor="round-name">轮次名称</Label>
                   <Input
                     id="round-name"
@@ -475,11 +483,6 @@ export function NewRoundPage() {
                     placeholder="留空自动生成"
                   />
                 </div>
-              </div>
-              <details className="border-t pt-3">
-                <summary className="w-fit cursor-pointer text-sm text-muted-foreground hover:text-foreground">
-                  高级选项
-                </summary>
                 {collectionMode === "target_new" ? (
                   <div className="mb-3 space-y-2">
                     <Label htmlFor="target-pages">搜索页数上限（每词）</Label>
@@ -503,6 +506,24 @@ export function NewRoundPage() {
                     </p>
                   </div>
                 ) : null}
+                <div className="mb-3 flex items-center justify-between gap-4">
+                  <div>
+                    <Label htmlFor="provider-fallback">
+                      失败时自动切换服务商
+                    </Label>
+                    <p className="text-xs text-muted-foreground">
+                      {provider === "auto"
+                        ? "自动模式本身会在可用服务商之间切换。"
+                        : "首选服务商失败时，自动尝试其他可用服务商。"}
+                    </p>
+                  </div>
+                  <Switch
+                    id="provider-fallback"
+                    checked={providerFallback}
+                    onCheckedChange={setProviderFallback}
+                    disabled={provider === "auto"}
+                  />
+                </div>
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <Label htmlFor="refresh-users">强制刷新达人资料</Label>
@@ -554,7 +575,7 @@ export function NewRoundPage() {
               <div className="flex justify-between gap-2"><dt className="text-muted-foreground">垂类</dt><dd className="max-w-[70%] truncate">{vertical.trim() || "未填写"}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-muted-foreground">模式</dt><dd>{collectionMode === "pages" ? "固定页数模式" : "目标新增模式"}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-muted-foreground">关键词</dt><dd className="tabular-nums">{words.length}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">最多搜索页数</dt><dd className="tabular-nums">{words.length === 0 ? 0 : searchCalls}</dd></div>
+              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">总搜索页数上限</dt><dd className="tabular-nums">{words.length === 0 ? 0 : searchCalls}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-muted-foreground">{collectionMode === "pages" ? "最多补全人数" : "目标新增人数"}</dt><dd className="tabular-nums">{words.length === 0 ? 0 : userCalls}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-muted-foreground">每词页数</dt><dd className="tabular-nums">{effectivePages}</dd></div>
               <div className="flex justify-between gap-2"><dt className="text-muted-foreground">达人资料缓存</dt><dd>{refreshUsers ? "强制重新抓取" : "优先复用已有资料"}</dd></div>

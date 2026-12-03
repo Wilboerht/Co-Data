@@ -13,7 +13,6 @@ import {
 } from "lucide-react";
 import logo from "@/assets/logo.svg";
 import { AccountMenu } from "@/components/account-menu";
-import { HelpButton } from "@/components/help-dialog";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "@/components/ui/breadcrumb";
 import { ThinkingOrb } from "@/components/dissolve/thinking-orb";
 import { roundOrbState } from "@/components/round-status-orb";
@@ -357,7 +356,6 @@ export function AppShell() {
           </Breadcrumb>
           <span className="text-sm font-medium text-[#1C316A] md:hidden">Moidas</span>
           <div className="ml-auto flex items-center gap-3">
-            <HelpButton canCollect={canCollect} />
             {canCollect ? (
               <Tooltip>
                 <TooltipTrigger asChild>

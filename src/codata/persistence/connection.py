@@ -266,6 +266,17 @@ class ConnectionMixin:
                 "CREATE INDEX IF NOT EXISTS idx_creator_emails_primary_order "
                 "ON creator_emails (platform, user_id, is_primary DESC, id)"
             )
+            creator_round_columns = {
+                row["name"]
+                for row in self._conn.execute(
+                    "PRAGMA table_info(creator_rounds)"
+                ).fetchall()
+            }
+            if "target_new" not in creator_round_columns:
+                self._conn.execute(
+                    "ALTER TABLE creator_rounds ADD COLUMN target_new "
+                    "INTEGER NOT NULL DEFAULT 0"
+                )
             round_columns = {
                 row["name"]
                 for row in self._conn.execute("PRAGMA table_info(rounds)").fetchall()
@@ -278,6 +289,11 @@ class ConnectionMixin:
                 self._conn.execute(
                     "ALTER TABLE rounds ADD COLUMN collection_mode "
                     "TEXT NOT NULL DEFAULT 'pages'"
+                )
+            if "provider_fallback" not in round_columns:
+                self._conn.execute(
+                    "ALTER TABLE rounds ADD COLUMN provider_fallback "
+                    "INTEGER NOT NULL DEFAULT 1"
                 )
             hit_columns = {
                 row["name"]

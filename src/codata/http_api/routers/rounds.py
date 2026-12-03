@@ -93,6 +93,7 @@ def create_round(
             category=(request.category or "").strip() or None,
             platform=platform_code,
             provider=provider_code,
+            provider_fallback=request.provider_fallback,
             collection_mode=request.collection_mode,
         )
     except ValueError as exc:

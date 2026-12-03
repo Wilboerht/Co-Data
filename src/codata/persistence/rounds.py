@@ -92,6 +92,7 @@ class RoundsMixin:
         categories: dict[str, str] | None = None,
         platform: str = "xhs",
         provider: str = "auto",
+        provider_fallback: bool = True,
         collection_mode: str = "pages",
     ) -> int:
         words = []
@@ -129,8 +130,8 @@ class RoundsMixin:
                 """
                 INSERT INTO rounds
                 (name, category, status, pages, max_creators, platform, provider,
-                 collection_mode, created_at)
-                VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?)
+                 provider_fallback, collection_mode, created_at)
+                VALUES (?, ?, 'pending', ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     name,
@@ -139,6 +140,7 @@ class RoundsMixin:
                     max_creators,
                     platform,
                     provider,
+                    1 if provider_fallback else 0,
                     collection_mode,
                     now,
                 ),
@@ -680,11 +682,35 @@ class RoundsMixin:
             raise JobBusyError("上一任务进程仍在退出，请稍后再试")
         try:
             self._conn.execute("BEGIN IMMEDIATE")
-            if max_active is not None and max_active > 0:
-                count = self._conn.execute(
-                    "SELECT COUNT(*) AS n FROM jobs WHERE status IN ('pending', 'running')"
+            mode_row = self._conn.execute(
+                "SELECT collection_mode FROM rounds WHERE id = ?", (round_id,)
+            ).fetchone()
+            target_mode = bool(
+                mode_row and str(mode_row["collection_mode"]) == "target_new"
+            )
+            active_count = int(
+                self._conn.execute(
+                    "SELECT COUNT(*) AS n FROM jobs "
+                    "WHERE status IN ('pending', 'running')"
                 ).fetchone()["n"]
-                if int(count) >= max_active:
+            )
+            if target_mode and active_count > 0:
+                raise JobBusyError(
+                    "\u76ee\u6807\u65b0\u589e\u6a21\u5f0f\u9700\u8981\u7b49\u5f85\u5176\u4ed6\u91c7\u96c6\u4efb\u52a1\u7ed3\u675f\uff0c\u4ee5\u4fdd\u8bc1\u5168\u5e93\u53bb\u91cd\u51c6\u786e"
+                )
+            if not target_mode:
+                active_target = self._conn.execute(
+                    "SELECT 1 FROM jobs j JOIN rounds r ON r.id = j.round_id "
+                    "WHERE j.status IN ('pending', 'running') "
+                    "AND r.collection_mode = 'target_new' LIMIT 1"
+                ).fetchone()
+                if active_target:
+                    raise JobBusyError(
+                        "\u76ee\u6807\u65b0\u589e\u4efb\u52a1\u6b63\u5728\u8fd0\u884c\uff0c\u8bf7\u7b49\u5f85\u5b83\u7ed3\u675f\u540e\u518d\u5f00\u59cb\u5176\u4ed6\u91c7\u96c6"
+                    )
+            if max_active is not None and max_active > 0:
+                count = active_count
+                if count >= max_active:
                     raise JobBusyError(
                         "\u5f53\u524d\u91c7\u96c6\u4efb\u52a1\u5df2\u8fbe\u5e76\u53d1\u4e0a\u9650\uff0c\u8bf7\u7a0d\u540e\u518d\u8bd5"
                     )

@@ -167,6 +167,19 @@ class PipelineTests(unittest.TestCase):
         )
         self.assertIsNone(self.db.get_creator("xhs", "new3"))
         self.assertIn("目标达成", self.db.latest_job(round_id)["stage"])
+        self.assertEqual(self.db.target_new_count(round_id), 2)
+
+        rerun_api = TargetAPI()
+        rerun_summary = Pipeline(
+            self.settings, self.db, api=rerun_api
+        ).run_round(round_id)
+        self.assertEqual(rerun_api.user_calls, [])
+        self.assertTrue(rerun_summary["target_reached"])
+        self.assertEqual(rerun_summary["target_enriched"], 2)
+        self.assertEqual(
+            {row["user_id"] for row in self.db.creator_table(round_id)},
+            {"new1", "new2"},
+        )
 
     def test_run_round_matches_existing_leads(self) -> None:
         lead_id = self.db.create_lead(

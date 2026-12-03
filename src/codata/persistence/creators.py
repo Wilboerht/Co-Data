@@ -414,6 +414,35 @@ class CreatorsMixin:
         ).fetchone()
         return dict(row) if row else None
 
+    def target_new_count(self, round_id: int) -> int:
+        row = self._conn.execute(
+            "SELECT COUNT(*) AS n FROM creator_rounds "
+            "WHERE round_id = ? AND target_new = 1",
+            (int(round_id),),
+        ).fetchone()
+        return int(row["n"] or 0)
+
+    def mark_target_new_creators(
+        self,
+        round_id: int,
+        platform: str,
+        user_ids: Iterable[str],
+    ) -> int:
+        keep = sorted({str(value) for value in user_ids if value})
+        if not keep:
+            return 0
+        placeholders = ",".join("?" for _ in keep)
+        with self._conn:
+            cur = self._conn.execute(
+                f"""
+                UPDATE creator_rounds SET target_new = 1
+                WHERE round_id = ? AND platform = ?
+                  AND user_id IN ({placeholders})
+                """,
+                (int(round_id), platform, *keep),
+            )
+        return max(0, cur.rowcount)
+
     def existing_creator_keys(self, platform: str) -> set[str]:
         rows = self._conn.execute(
             "SELECT user_id AS key FROM creators WHERE platform = ? "

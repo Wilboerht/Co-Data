@@ -35,6 +35,9 @@ class Pipeline:
         self.api = api
         self.provider: Provider | None = None
         self._provider_pool: list[Provider] = []
+        self._target_cleanup: (
+            tuple[int, int, set[str]] | None
+        ) = None
         self._closed = False
 
     def close(self) -> None:
@@ -50,6 +53,15 @@ class Pipeline:
         if self.provider is not None:
             self.provider.close()
         self._provider_pool = []
+
+    def _cleanup_target_run(self) -> None:
+        state = self._target_cleanup
+        if state is None:
+            return
+        round_id, job_id, attempted = state
+        self.db.discard_unattempted_note_hits(round_id, job_id, attempted)
+        self.db.cleanup_orphans(keep_enriched=False)
+        self._target_cleanup = None
 
     @staticmethod
     def estimate(
@@ -149,6 +161,10 @@ class Pipeline:
         try:
             summary = self._run(round_id, round_row, job_id, refresh_users=refresh_users, force=force)
         except Exception as exc:
+            try:
+                self._cleanup_target_run()
+            except Exception:
+                pass
             current = self.db.get_job(job_id)
             cancelled = isinstance(exc, JobCancelled) or (
                 current is not None and current.get("status") == "cancelled"
@@ -182,14 +198,35 @@ class Pipeline:
             raise RuntimeError("任务已停止")
         self.db.update_job(job_id, heartbeat_at=utc_now())
 
-    def _provider_candidates(self, platform: str, requested: str) -> list[Provider]:
+    def _provider_candidates(
+        self, platform: str, requested: str
+    ) -> list[Provider]:
+        fallback = bool(getattr(self, "_provider_fallback", True))
         if self.api is not None:
             provider, _ = resolve_provider(self.settings, platform, requested, api=self.api)
             return [provider]
         registry: Registry = load_registry(self.settings)
         if requested not in {"auto", "cheapest", "default"}:
             option = registry.resolve(platform, requested)
-            return [build_provider(self.settings, option, platform)]
+            options = [option]
+            if fallback:
+                alternatives = [
+                    item
+                    for item in registry.options(platform)
+                    if item.ready
+                    and item.auto_eligible
+                    and item.provider.id != option.provider.id
+                ]
+                alternatives.sort(
+                    key=lambda item: (
+                        item.search.price.tokens(registry.usd_cny, registry.token_cny),
+                        list(registry.platform(platform).providers).index(
+                            item.provider.id
+                        ),
+                    )
+                )
+                options.extend(alternatives)
+            return [build_provider(self.settings, item, platform) for item in options]
         options = [
             option
             for option in registry.options(platform)
@@ -219,6 +256,8 @@ class Pipeline:
 
         platform = str(round_row.get("platform") or "xhs")
         requested = str(round_row.get("provider") or "auto")
+        provider_fallback = bool(round_row.get("provider_fallback", 1))
+        self._provider_fallback = provider_fallback
         pages = int(round_row.get("pages") or 1)
         max_creators = round_row.get("max_creators")
         max_creators = int(max_creators) if max_creators else None
@@ -226,11 +265,20 @@ class Pipeline:
         target_new = max_creators if collection_mode == "target_new" else None
         if collection_mode == "target_new" and target_new is None:
             raise ValueError("目标新增达人模式需要填写目标人数")
+        target_enriched_before = (
+            self.db.target_new_count(round_id) if target_new is not None else 0
+        )
         existing_creator_ids = (
             self.db.existing_creator_keys(platform) if target_new is not None else set()
         )
         new_creator_ids: set[str] = set()
         attempted_new_ids: set[str] = set()
+        successful_new_ids: set[str] = set()
+        self._target_cleanup = (
+            (round_id, job_id, attempted_new_ids)
+            if target_new is not None
+            else None
+        )
         previous_creators = int(self.db.round_summary(round_id).get("creators") or 0)
 
         candidates = self._provider_candidates(platform, requested)
@@ -331,6 +379,7 @@ class Pipeline:
                             provider_index = replacement_index
                             consecutive_failures = 0
                             search_state = {}
+                            page = 1
                             continue
                         raise
                     break
@@ -413,6 +462,9 @@ class Pipeline:
                 continue
             to_fetch.append(entry)
 
+        if target_new is not None and target_enriched_before >= target_new:
+            to_fetch = []
+
         total_progress = done + len(to_fetch)
         self.db.update_job(
             job_id,
@@ -467,8 +519,12 @@ class Pipeline:
                     if remapped:
                         print(
                             f"[user] {user_id} -> {resolved_user_id}: "
-                            f"更新 {remapped} 条笔记作者"
+                            f"updated {remapped} notes"
                         )
+                if target_new is not None:
+                    successful_new_ids.add(str(user_id))
+                    if resolved_user_id:
+                        successful_new_ids.add(resolved_user_id)
                 enriched += 1
                 consecutive_failures = 0
                 print(f"[user] {creator.get('nickname') or user_id}: 粉丝 {creator.get('fans')}")
@@ -497,7 +553,10 @@ class Pipeline:
             done += 1
             self.db.update_job(job_id, progress_done=done)
             entry_index += 1
-            if target_new is not None and enriched >= target_new:
+            if (
+                target_new is not None
+                and target_enriched_before + enriched >= target_new
+            ):
                 target_reached = True
                 break
 
@@ -518,6 +577,9 @@ class Pipeline:
                 self.db.prune_snapshot_creators(round_id, job_id)
             self.db.refresh_creator_rounds(round_id, run_id=job_id)
             if target_new is not None:
+                self.db.mark_target_new_creators(
+                    round_id, platform, successful_new_ids
+                )
                 self.db.cleanup_orphans()
             elif max_creators is not None:
                 self.db.prune_round_creators(round_id, max_creators)
@@ -545,11 +607,14 @@ class Pipeline:
         round_cost = self.db.sum_round_cost(round_id)
         job_cost = self.db.sum_job_cost(job_id)
         new_creator_count = len(new_creator_ids)
-        target_reached = target_new is not None and enriched >= target_new
+        target_enriched_total = target_enriched_before + enriched
+        target_reached = (
+            target_new is not None and target_enriched_total >= target_new
+        )
         if target_new is not None:
             target_label = (
-                f"补全成功 {enriched} / {target_new}"
-                f"（发现 {new_creator_count}）"
+                f"本轮补全成功 {target_enriched_total} / {target_new}"
+                f"（本次 {enriched}，发现 {new_creator_count}）"
             )
             if target_reached:
                 stage = f"完成（目标达成：{target_label}）"
@@ -586,6 +651,7 @@ class Pipeline:
         if snapshot_updated and search_complete and target_new is None:
             updates["latest_run_id"] = job_id
         self.db.update_round(round_id, **updates)
+        self._target_cleanup = None
 
         summary = {
             "round_id": round_id,
@@ -600,6 +666,9 @@ class Pipeline:
             "search_complete": search_complete,
             "collection_mode": collection_mode,
             "target_new": target_new,
+            "target_enriched": target_enriched_total
+            if target_new is not None
+            else None,
             "new_creators": new_creator_count,
             "target_reached": target_reached
             if target_new is not None
