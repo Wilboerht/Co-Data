@@ -64,7 +64,7 @@ const SMTP_PRESETS = [
   { value: "gmail", label: "Gmail", host: "smtp.gmail.com", port: 465, security: "ssl", auth_method: "password" },
   {
     value: "outlook",
-    label: "Outlook / Microsoft 365",
+    label: "Microsoft 365（企业邮箱）",
     host: "smtp.office365.com",
     port: 587,
     security: "starttls",
@@ -420,7 +420,7 @@ export function EmailPage() {
   const settingsQuery = useQuery({
     queryKey: ["settings"],
     queryFn: api.getSettings,
-    enabled: tab === "outbox",
+    enabled: tab === "outbox" || tab === "accounts",
   });
   const templatesQuery = useQuery({
     queryKey: ["email-templates"],
@@ -480,6 +480,9 @@ export function EmailPage() {
   const activeAccount = accounts.find(
     (account) => String(account.id) === activeAccountId,
   );
+  const emailSendingEnabled = workerQuery.data?.public_url_configured === true;
+  const plaintextSmtpAllowed =
+    settingsQuery.data?.email_smtp_allow_plaintext === true;
   const platformOptions = settingsQuery.data?.platforms?.length
     ? settingsQuery.data.platforms.map((item) => ({
         value: item.code,
@@ -569,19 +572,49 @@ export function EmailPage() {
   };
 
   const accountMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (variables?: { testAfterSave?: boolean; sendTestTo?: string }) => {
       const payload = { ...accountForm };
       if (editingAccount && !payload.password) delete payload.password;
       return editingAccount
         ? api.updateEmailAccount(editingAccount.id, payload)
         : api.createEmailAccount(payload);
     },
-    onSuccess: async () => {
-      toast.success(editingAccount ? "发件设置已保存" : "发件账号已创建");
-      setAccountDialogOpen(false);
-      setEditingAccount(null);
+    onSuccess: async (saved, variables) => {
+      const wasEditing = Boolean(editingAccount);
+      const shouldTest = variables?.testAfterSave === true;
+      setEditingAccount(saved);
       await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
       await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
+      if (!shouldTest) {
+        toast.success(
+          wasEditing
+            ? "发件设置已保存"
+            : "发件账号已创建，尚未验证 SMTP；请发送测试邮件确认",
+        );
+        setAccountDialogOpen(false);
+        setEditingAccount(null);
+        return;
+      }
+      try {
+        const result = await api.testEmailAccount(
+          saved.id,
+          variables?.sendTestTo ?? testRecipient.trim(),
+        );
+        toast.success(
+          result.sent_test
+            ? "账号已保存，SMTP 测试邮件已发送"
+            : "账号已保存，SMTP 连接验证成功，未发送邮件",
+        );
+        setAccountDialogOpen(false);
+        setEditingAccount(null);
+        await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
+      } catch (error) {
+        toast.error(
+          `账号已保存，但 SMTP 测试失败：${
+            error instanceof Error ? error.message : "未知错误"
+          }`,
+        );
+      }
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "保存失败"),
@@ -596,7 +629,9 @@ export function EmailPage() {
     }) => api.testEmailAccount(accountId, sendTestTo),
     onSuccess: async (result) => {
       toast.success(
-        result.sent_test ? "SMTP 测试邮件已发送" : "SMTP 连接验证成功",
+        result.sent_test
+          ? "SMTP 测试邮件已发送"
+          : "SMTP 连接和登录验证成功，未发送邮件",
       );
       await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
     },
@@ -731,6 +766,12 @@ export function EmailPage() {
       toast.error("请先添加并选择发件账号");
       return;
     }
+    if (!emailSendingEnabled) {
+      toast.error(
+        "未配置 CODATA_PUBLIC_URL，自动邮件发送已禁用，请先完成服务端配置",
+      );
+      return;
+    }
     if (
       !String(activeTemplate?.subject || "").trim() ||
       !String(activeTemplate?.body || "").trim()
@@ -800,6 +841,14 @@ export function EmailPage() {
     setAccountForm((current) => ({ ...current, ...patch }));
   };
 
+  const accountFormIncomplete =
+    !accountForm.from_email ||
+    !accountForm.host ||
+    !accountForm.username ||
+    (!editingAccount && !accountForm.password) ||
+    (accountForm.auth_method === "microsoft_oauth" &&
+      (!accountForm.oauth_tenant_id || !accountForm.oauth_client_id)) ||
+    !(accountForm.weekdays ?? []).length;
 
   return (
     <Page>
@@ -838,6 +887,11 @@ export function EmailPage() {
 
         <TabsContent value="accounts" className="space-y-6">
         <div className="space-y-6">
+          {settingsQuery.data && !settingsQuery.data.email_public_url ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+              未配置 CODATA_PUBLIC_URL：可以添加账号并发送测试邮件，但自动发件队列会被禁用。
+            </div>
+          ) : null}
           <Section
             title="发件账号"
             description="维护 SMTP 连接与发送策略。"
@@ -928,8 +982,9 @@ export function EmailPage() {
                             variant="outline"
                             onClick={() => testMutation.mutate({ accountId: account.id })}
                             disabled={testMutation.isPending}
+                            title="只验证 SMTP 连接和登录，不发送邮件"
                           >
-                            测试
+                            连接测试
                           </Button>
                           {account.can_manage && account.recoverable_campaigns > 0 ? (
                             <Button
@@ -1094,7 +1149,7 @@ export function EmailPage() {
               ) : null}
               {!workerQuery.data.public_url_configured ? (
                 <div>
-                  未配置 CODATA_PUBLIC_URL：邮件只能使用“回复退订”，不会附带一键退订链接。
+                  未配置 CODATA_PUBLIC_URL：自动邮件发送已禁用。请配置可公网访问的地址并重启服务。
                 </div>
               ) : null}
             </div>
@@ -1240,7 +1295,16 @@ export function EmailPage() {
                   <Button
                     size="sm"
                     onClick={() => queueRows(selectedItems)}
-                    disabled={sendMutation.isPending || selectedReadyCount === 0}
+                    disabled={
+                      sendMutation.isPending ||
+                      selectedReadyCount === 0 ||
+                      !emailSendingEnabled
+                    }
+                    title={
+                      !emailSendingEnabled
+                        ? "未配置 CODATA_PUBLIC_URL，自动邮件发送已禁用"
+                        : undefined
+                    }
                   >
                     <Send /> 发送选中（{selectedReadyCount}）
                   </Button>
@@ -1405,7 +1469,12 @@ export function EmailPage() {
                                   size="sm"
                                   variant="outline"
                                   onClick={() => queueRows([item])}
-                                  disabled={sendMutation.isPending}
+                                  disabled={sendMutation.isPending || !emailSendingEnabled}
+                                  title={
+                                    !emailSendingEnabled
+                                      ? "未配置 CODATA_PUBLIC_URL，自动邮件发送已禁用"
+                                      : undefined
+                                  }
                                 >
                                   <Send /> 发送
                                 </Button>
@@ -1680,9 +1749,16 @@ export function EmailPage() {
                       <SelectContent>
                         <SelectItem value="ssl">SSL（465）</SelectItem>
                         <SelectItem value="starttls">STARTTLS（587）</SelectItem>
-                        <SelectItem value="none">明文（不推荐）</SelectItem>
+                        <SelectItem value="none" disabled={!plaintextSmtpAllowed}>
+                          明文（需服务端开启）
+                        </SelectItem>
                       </SelectContent>
                     </Select>
+                    {!plaintextSmtpAllowed ? (
+                      <p className="text-xs text-muted-foreground">
+                        服务端未开启明文 SMTP，请使用 SSL 或 STARTTLS。
+                      </p>
+                    ) : null}
                   </div>
                   <div className="space-y-2">
                     <Label htmlFor="account-auth-method">认证方式</Label>
@@ -1704,7 +1780,9 @@ export function EmailPage() {
                       <SelectTrigger id="account-auth-method" className="w-full"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="password">密码 / 授权码</SelectItem>
-                        <SelectItem value="microsoft_oauth">Microsoft 365 OAuth 2.0</SelectItem>
+                        <SelectItem value="microsoft_oauth">
+                          Microsoft 365 OAuth 2.0（企业邮箱）
+                        </SelectItem>
                       </SelectContent>
                     </Select>
                   </div>
@@ -1737,7 +1815,8 @@ export function EmailPage() {
                         />
                       </div>
                       <p className="text-xs text-muted-foreground sm:col-span-2">
-                        应用需配置 SMTP.SendAsApp 权限并授权目标邮箱；系统使用客户端凭据获取令牌，通过 XOAUTH2 发送。
+                        仅支持 Microsoft 365 组织邮箱，个人 Outlook.com 不支持此模式。应用需获得管理员同意的 SMTP.SendAsApp
+                        权限，并确认目标邮箱已开启 SMTP AUTH；系统使用客户端凭据获取令牌，通过 XOAUTH2 发送。
                       </p>
                     </>
                   ) : null}
@@ -1779,17 +1858,17 @@ export function EmailPage() {
                     </div>
                   </div>
                 </div>
-                {editingAccount ? (
-                  <div className="space-y-2 border-t pt-4">
-                    <Label htmlFor="account-test-recipient">真实测试收件人</Label>
-                    <div className="flex gap-2">
-                      <Input
-                        id="account-test-recipient"
-                        type="email"
-                        value={testRecipient}
-                        onChange={(event) => setTestRecipient(event.target.value)}
-                        placeholder="name@example.com"
-                      />
+                <div className="space-y-2 border-t pt-4">
+                  <Label htmlFor="account-test-recipient">测试收件邮箱（可选）</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      id="account-test-recipient"
+                      type="email"
+                      value={testRecipient}
+                      onChange={(event) => setTestRecipient(event.target.value)}
+                      placeholder="name@example.com"
+                    />
+                    {editingAccount ? (
                       <Button
                         variant="outline"
                         onClick={() =>
@@ -1807,12 +1886,14 @@ export function EmailPage() {
                         )}
                         发送测试
                       </Button>
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      使用已保存的账号配置真实发送；如有修改请先保存。
-                    </p>
+                    ) : null}
                   </div>
-                ) : null}
+                  <p className="text-xs text-muted-foreground">
+                    {editingAccount
+                      ? "使用已保存的账号配置真实发送；如有修改请先保存。"
+                      : "点击「保存并测试」可立即验证。填写邮箱会真实发送测试邮件；留空则只验证 SMTP 连接。"}
+                  </p>
+                </div>
               </section>
 
               <section className="space-y-3 border-t pt-4">
@@ -2000,18 +2081,28 @@ export function EmailPage() {
             <Button variant="outline" onClick={() => setAccountDialogOpen(false)}>
               取消
             </Button>
+            {!editingAccount ? (
+              <Button
+                variant="outline"
+                onClick={() =>
+                  accountMutation.mutate({
+                    testAfterSave: true,
+                    sendTestTo: testRecipient.trim(),
+                  })
+                }
+                disabled={accountMutation.isPending || accountFormIncomplete}
+              >
+                {accountMutation.isPending ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <Send />
+                )}
+                保存并测试
+              </Button>
+            ) : null}
             <Button
-              onClick={() => accountMutation.mutate()}
-              disabled={
-                accountMutation.isPending ||
-                !accountForm.from_email ||
-                !accountForm.host ||
-                !accountForm.username ||
-                (!editingAccount && !accountForm.password) ||
-                (accountForm.auth_method === "microsoft_oauth" &&
-                  (!accountForm.oauth_tenant_id || !accountForm.oauth_client_id)) ||
-                !(accountForm.weekdays ?? []).length
-              }
+              onClick={() => accountMutation.mutate({})}
+              disabled={accountMutation.isPending || accountFormIncomplete}
             >
               {accountMutation.isPending ? (
                 <LoaderCircle className="animate-spin" />

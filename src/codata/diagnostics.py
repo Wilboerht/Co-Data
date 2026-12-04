@@ -51,7 +51,7 @@ def status_report(db: Database, settings: Settings) -> dict[str, Any]:
     email_accounts = db.count_email_accounts()
     if email_accounts and not settings.public_url:
         warnings.append(
-            "CODATA_PUBLIC_URL 未配置：自动邮件无法附带一键退订链接，只能提示回复退订"
+            "CODATA_PUBLIC_URL 未配置：自动邮件发送已禁用，请配置可公网访问的地址后重启服务"
         )
     return {
         "database": str(db_path),

@@ -760,6 +760,30 @@ class EmailWorkerTests(unittest.TestCase):
         self.assertEqual(item["status"], "skipped")
         self.assertEqual(item["campaign_status"], "cancelled")
 
+    def test_worker_requires_public_url_for_existing_campaigns(self) -> None:
+        campaign_id = self._campaign(users=[("u1", "one@example.com")])
+        sender = FakeSender()
+        stats = run_once(
+            self.db,
+            sender=sender,
+            now=FIXED_NOW,
+            public_url="",
+            require_public_url=True,
+        )
+        self.assertEqual(stats["sent"], 0)
+        self.assertEqual(sender.calls, [])
+        recipient = self.db.email_campaign_recipients(campaign_id)["items"][0]
+        self.assertEqual(recipient["status"], "pending")
+        stats = run_once(
+            self.db,
+            sender=sender,
+            now=FIXED_NOW,
+            public_url="https://codata.example.com",
+            require_public_url=True,
+        )
+        self.assertEqual(stats["sent"], 1)
+        self.assertEqual(len(sender.calls), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -647,6 +647,7 @@ def run_once(
     cooldown_days: int = 30,
     creator_cooldown_days: int = 90,
     public_url: str = "",
+    require_public_url: bool = False,
 ) -> dict[str, int]:
     now = now or datetime.now(timezone.utc)
     now_iso = now.isoformat()
@@ -659,6 +660,8 @@ def run_once(
         "skipped": 0,
         "processed": 0,
     }
+    if require_public_url and not public_url:
+        return stats
     stats["recovered"] = _recover_stuck(db, now)
     signature = db.get_email_signature()
     campaigns = db._conn.execute(
@@ -968,6 +971,7 @@ def start_email_worker(settings: Settings) -> None:
                     cooldown_days=settings.email_cooldown_days,
                     creator_cooldown_days=settings.email_creator_cooldown_days,
                     public_url=settings.public_url,
+                    require_public_url=True,
                 )
                 try:
                     db.record_email_worker_tick(owner)

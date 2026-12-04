@@ -70,7 +70,9 @@ vi.mock("@/shared/api", () => ({
     getRounds: vi.fn(),
     getEmailOutbox: vi.fn(),
     getEmailSuppressions: vi.fn(),
+    createEmailAccount: vi.fn(),
     updateEmailAccount: vi.fn(),
+    testEmailAccount: vi.fn(),
   },
 }));
 
@@ -144,6 +146,11 @@ describe("EmailPage", () => {
       counts: { pending: outboxItems.length },
     }));
     vi.mocked(api.updateEmailAccount).mockResolvedValue(account);
+    vi.mocked(api.createEmailAccount).mockResolvedValue(account);
+    vi.mocked(api.testEmailAccount).mockResolvedValue({
+      ok: true,
+      sent_test: true,
+    });
   });
 
   it("edits Reply-To and shows Microsoft OAuth settings", async () => {
@@ -165,6 +172,34 @@ describe("EmailPage", () => {
       expect.objectContaining({ reply_to: "new-reply@example.com" }),
     );
   }, 10000);
+
+  it("saves a new account and sends the optional test email", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "发件账号" }));
+    await user.click(await screen.findByRole("button", { name: "添加账号" }));
+
+    await user.type(screen.getByLabelText("发件邮箱"), "sender@example.com");
+    await user.type(screen.getByLabelText("SMTP 主机"), "smtp.example.com");
+    await user.type(screen.getByLabelText("SMTP 用户名"), "sender@example.com");
+    await user.type(screen.getByLabelText("密码 / 授权码"), "secret");
+    await user.type(
+      screen.getByLabelText("测试收件邮箱（可选）"),
+      "owner@example.com",
+    );
+    await user.click(screen.getByRole("button", { name: "保存并测试" }));
+
+    await vi.waitFor(() => {
+      expect(api.createEmailAccount).toHaveBeenCalledWith(
+        expect.objectContaining({
+          from_email: "sender@example.com",
+          host: "smtp.example.com",
+          username: "sender@example.com",
+        }),
+      );
+      expect(api.testEmailAccount).toHaveBeenCalledWith(1, "owner@example.com");
+    });
+  }, 15000);
 
   it("only shows outbox actions for records the member can manage", async () => {
     outboxItems = [outboxItem(1, true), outboxItem(2, false)];

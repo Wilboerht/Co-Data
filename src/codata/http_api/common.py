@@ -467,6 +467,7 @@ def _settings_payload(include_paths: bool = False) -> dict[str, Any]:
         "platforms": platforms_payload,
         "default_provider": platforms_payload[0].get("default_provider") if platforms_payload else None,
         "email_public_url": settings.public_url,
+        "email_smtp_allow_plaintext": _plaintext_smtp_allowed(),
     }
 
 
