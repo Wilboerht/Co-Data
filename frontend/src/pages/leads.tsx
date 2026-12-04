@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Link2, LoaderCircle, Plus, RotateCcw, RotateCw, Search } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Link2, LoaderCircle, Plus, RotateCcw, RotateCw, Search, SlidersHorizontal } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -115,6 +115,7 @@ export function LeadsPage() {
   });
   const [createOpen, setCreateOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
   const leadStatuses = meta?.lead_statuses ?? [];
   const leadSources = meta?.lead_sources ?? [];
   const platforms = meta?.platforms ?? [];
@@ -280,6 +281,8 @@ export function LeadsPage() {
     Boolean(owner) ||
     sourceFilter.length > 0 ||
     !isDefaultStatus;
+  const advancedFilterCount =
+    (sourceFilter.length > 0 ? 1 : 0) + (owner ? 1 : 0);
 
   const resetFilters = () => {
     setSearch("");
@@ -340,15 +343,30 @@ export function LeadsPage() {
       <Section
         title="筛选"
         actions={
-          hasCustomFilters ? (
-            <Button variant="ghost" size="sm" onClick={resetFilters}>
-              <RotateCcw />
-              重置筛选
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowMoreFilters((value) => !value)}
+            >
+              <SlidersHorizontal />
+              {showMoreFilters ? "收起筛选" : "更多筛选"}
+              {advancedFilterCount > 0 ? (
+                <span className="ml-1 rounded-full bg-muted px-1.5 text-[10px] tabular-nums text-muted-foreground">
+                  {advancedFilterCount}
+                </span>
+              ) : null}
             </Button>
-          ) : null
+            {hasCustomFilters ? (
+              <Button variant="ghost" size="sm" onClick={resetFilters}>
+                <RotateCcw />
+                重置筛选
+              </Button>
+            ) : null}
+          </>
         }
       >
-        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,1.8fr)_repeat(5,minmax(0,1fr))]">
+        <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-[minmax(0,1.8fr)_repeat(3,minmax(0,1fr))]">
           <div className="space-y-2 md:col-span-2 lg:col-span-3 xl:col-span-1">
             <Label htmlFor="lead-search">搜索</Label>
             <div className="relative">
@@ -407,34 +425,38 @@ export function LeadsPage() {
               emptyText="没有状态"
             />
           </div>
-          <div className="space-y-2">
-            <Label>线索来源</Label>
-            <MultiSelect
-              label="线索来源"
-              options={sourceOptions}
-              value={sourceFilter}
-              onChange={setSourceFilter}
-              placeholder="全部来源"
-              searchPlaceholder="搜索来源"
-              emptyText="没有来源"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="lead-owner">负责人</Label>
-            <Select value={owner || "all"} onValueChange={(value) => setOwner(value === "all" ? "" : value)}>
-              <SelectTrigger id="lead-owner" className="w-full">
-                <SelectValue placeholder="全部负责人" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部负责人</SelectItem>
-                <SelectItem value="unassigned">未分配</SelectItem>
-                {owners.map((item) => (
-                  <SelectItem key={item.id} value={String(item.id)}>{item.username}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
         </div>
+        {showMoreFilters ? (
+          <div className="mt-4 grid gap-3 border-t pt-4 md:grid-cols-2">
+            <div className="space-y-2">
+              <Label>线索来源</Label>
+              <MultiSelect
+                label="线索来源"
+                options={sourceOptions}
+                value={sourceFilter}
+                onChange={setSourceFilter}
+                placeholder="全部来源"
+                searchPlaceholder="搜索来源"
+                emptyText="没有来源"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="lead-owner">负责人</Label>
+              <Select value={owner || "all"} onValueChange={(value) => setOwner(value === "all" ? "" : value)}>
+                <SelectTrigger id="lead-owner" className="w-full">
+                  <SelectValue placeholder="全部负责人" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">全部负责人</SelectItem>
+                  <SelectItem value="unassigned">未分配</SelectItem>
+                  {owners.map((item) => (
+                    <SelectItem key={item.id} value={String(item.id)}>{item.username}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        ) : null}
       </Section>
 
       <Card className="gap-0 py-0">

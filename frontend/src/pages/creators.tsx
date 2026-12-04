@@ -288,6 +288,8 @@ export function CreatorsPage() {
     : roundFilter ?? rounds[0]?.id ?? null;
   const lastUrlRef = useRef(canonicalSearch(params));
   const syncingFromUrlRef = useRef(false);
+  const filtersInitializedRef = useRef(false);
+  const sortInitializedRef = useRef(false);
 
   useEffect(() => {
     const serialized = canonicalSearch(params);
@@ -400,6 +402,10 @@ export function CreatorsPage() {
   }
 
   useEffect(() => {
+    if (!filtersInitializedRef.current) {
+      filtersInitializedRef.current = true;
+      return;
+    }
     if (syncingFromUrlRef.current) return;
     if (canonicalSearch(currentParams) === lastUrlRef.current) return;
     setPage(1);
@@ -407,6 +413,10 @@ export function CreatorsPage() {
   }, [roundFilter, platform, debouncedSearch, statusFilter, cooperationFilter, cooperationStaleDays, tierFilter, directionFilter, sourceFilter, sourceMode, labelFilter, ownerFilter, minFans, maxFans, onlyUnenriched, needsAction]);
 
   useEffect(() => {
+    if (!sortInitializedRef.current) {
+      sortInitializedRef.current = true;
+      return;
+    }
     setPage(1);
   }, [sort, order]);
 

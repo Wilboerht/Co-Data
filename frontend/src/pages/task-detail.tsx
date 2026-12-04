@@ -134,12 +134,11 @@ export function TaskDetailPage() {
     queryKey: ["task", roundId],
     queryFn: async () => {
       if (roundId === null) return null;
-      const [round, job, calls] = await Promise.all([
+      const [round, job] = await Promise.all([
         api.getRound(roundId),
         api.getJob(roundId),
-        api.getCalls(roundId),
       ]);
-      return { round, job, calls };
+      return { round, job };
     },
     enabled: roundId !== null,
     refetchInterval: (query) => {
@@ -151,8 +150,9 @@ export function TaskDetailPage() {
   const logQuery = useQuery({
     queryKey: ["task-log", roundId],
     queryFn: () => (roundId === null ? null : api.getLog(roundId)),
-    enabled: roundId !== null,
+    enabled: roundId !== null && showDiagnostics,
     refetchInterval: () => {
+      if (!showDiagnostics) return false;
       const status = taskQuery.data?.job?.status;
       return status === "running" || status === "pending" ? 2500 : false;
     },
@@ -161,12 +161,32 @@ export function TaskDetailPage() {
   const jobsQuery = useQuery({
     queryKey: ["round-jobs", roundId],
     queryFn: () => (roundId === null ? { items: [] as Job[] } : api.getRoundJobs(roundId)),
-    enabled: roundId !== null,
+    enabled: roundId !== null && showDiagnostics,
     refetchInterval: () => {
+      if (!showDiagnostics) return false;
       const status = taskQuery.data?.job?.status;
       return status === "running" || status === "pending" ? 2500 : false;
     },
   });
+
+  const callsQuery = useQuery({
+    queryKey: ["task-calls", roundId],
+    queryFn: () => (roundId === null ? [] : api.getCalls(roundId)),
+    enabled: roundId !== null && showDiagnostics,
+    refetchInterval: () => {
+      if (!showDiagnostics) return false;
+      const status = taskQuery.data?.job?.status;
+      return status === "running" || status === "pending" ? 2500 : false;
+    },
+  });
+
+  const refreshTask = () => {
+    void taskQuery.refetch();
+    if (!showDiagnostics) return;
+    void logQuery.refetch();
+    void jobsQuery.refetch();
+    void callsQuery.refetch();
+  };
 
   const start = async () => {
     if (roundId === null) return;
@@ -200,6 +220,7 @@ export function TaskDetailPage() {
       toast.success(forceRefresh ? "已开始强制刷新采集" : "已开始采集");
       await queryClient.invalidateQueries({ queryKey: ["task", roundId] });
       await queryClient.invalidateQueries({ queryKey: ["task-log", roundId] });
+      await queryClient.invalidateQueries({ queryKey: ["task-calls", roundId] });
       await queryClient.invalidateQueries({ queryKey: ["task-list"] });
       await refreshRounds();
     } catch (error) {
@@ -222,6 +243,7 @@ export function TaskDetailPage() {
       }
       await queryClient.invalidateQueries({ queryKey: ["task", roundId] });
       await queryClient.invalidateQueries({ queryKey: ["task-log", roundId] });
+      await queryClient.invalidateQueries({ queryKey: ["task-calls", roundId] });
       await queryClient.invalidateQueries({ queryKey: ["task-list"] });
       await refreshRounds();
     } catch (error) {
@@ -307,7 +329,7 @@ export function TaskDetailPage() {
 
   const round = taskQuery.data?.round as Round | undefined;
   const job = taskQuery.data?.job ?? null;
-  const calls = taskQuery.data?.calls ?? [];
+  const calls = callsQuery.data ?? [];
   const roundPlatform = round?.platform ?? "xhs";
   const providerOptions =
     settings?.platforms.find((item) => item.code === roundPlatform)?.providers ?? [];
@@ -366,7 +388,7 @@ export function TaskDetailPage() {
             >
               {showDiagnostics ? "收起诊断" : "运行诊断"}
             </Button>
-            <Button variant="outline" onClick={() => { void taskQuery.refetch(); void logQuery.refetch(); }}>
+            <Button variant="outline" onClick={refreshTask}>
               刷新
             </Button>
             <Button asChild>
