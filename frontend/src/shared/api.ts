@@ -622,6 +622,16 @@ export const api = {
       `/email/accounts/${accountId}/resume-paused`,
       { method: "POST" },
     ),
+  pauseEmailCampaign: (campaignId: number) =>
+    request<{ paused: boolean }>(
+      `/email/campaigns/${campaignId}/pause`,
+      { method: "POST" },
+    ),
+  resumeEmailCampaign: (campaignId: number) =>
+    request<{ resumed: boolean }>(
+      `/email/campaigns/${campaignId}/resume`,
+      { method: "POST" },
+    ),
   getEmailWorkerStatus: () =>
     request<EmailWorkerStatus>("/email/worker-status"),
   listEmailTemplates: () =>

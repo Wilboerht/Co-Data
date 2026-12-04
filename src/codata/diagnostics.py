@@ -3,7 +3,7 @@ from __future__ import annotations
 import shutil
 from typing import Any
 
-from .config import PROJECT_ROOT, Settings
+from .config import PROJECT_ROOT, Settings, valid_public_url
 from .db import Database
 from .email_crypto import default_key_path, key_fingerprint
 
@@ -49,9 +49,9 @@ def status_report(db: Database, settings: Settings) -> dict[str, Any]:
     frontend_dist = PROJECT_ROOT / "frontend" / "dist"
     warnings = config_warnings(settings)
     email_accounts = db.count_email_accounts()
-    if email_accounts and not settings.public_url:
+    if email_accounts and not valid_public_url(settings.public_url):
         warnings.append(
-            "CODATA_PUBLIC_URL 未配置：自动邮件发送已禁用，请配置可公网访问的地址后重启服务"
+            "CODATA_PUBLIC_URL 未配置或格式无效：自动邮件发送已禁用，请配置 http/https 公网地址后重启服务"
         )
     return {
         "database": str(db_path),

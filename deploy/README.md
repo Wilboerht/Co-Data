@@ -90,7 +90,7 @@ sudo chmod 640 /etc/codata/email.key
 
 `codata.service` 已经设置 `CODATA_EMAIL_KEY_FILE`。自动发件 worker 运行在 `codata-web` 进程内，请保持单实例；服务器需要能访问所选 SMTP 的 465/587 端口，日志在 `data/logs/email_worker.log`。密钥丢失后无法解密已保存的 SMTP 密码，只能删除并重新添加发件账号；备份数据库时请另外备份这把密钥。
 
-对外发信前请在 `.env` 设置 `CODATA_PUBLIC_URL`（例如 `https://codata.example.com`），worker 会据此生成带随机令牌的退订链接、`List-Unsubscribe` 头和公司签名 Logo 的 HTTPS 地址；留空时自动发件会被 API 和 worker 禁用，必须配置并重启后才能发送。公司签名 Logo 存放在 `data/email_assets/`，备份和恢复时请一并保留。冷却分别由 `CODATA_EMAIL_COOLDOWN_DAYS`（邮箱，默认 30）和 `CODATA_EMAIL_CREATOR_COOLDOWN_DAYS`（达人，默认 90）控制。worker 心跳超过 2 分钟会显示在任务页，便于发现进程未启动或卡死。
+对外发信前请在 `.env` 设置 `CODATA_PUBLIC_URL`（例如 `https://codata.example.com`），worker 会据此生成带随机令牌的退订链接、`List-Unsubscribe` 头和公司签名 Logo 的 HTTPS 地址；留空或不是有效的公网 http/https 地址（localhost、内网 IP 也会被拒绝）时自动发件会被 API 和 worker 禁用，必须配置并重启后才能发送。公司签名 Logo 存放在 `data/email_assets/`，备份和恢复时请一并保留。冷却分别由 `CODATA_EMAIL_COOLDOWN_DAYS`（邮箱，默认 30）和 `CODATA_EMAIL_CREATOR_COOLDOWN_DAYS`（达人，默认 90）控制。worker 心跳超过 2 分钟会显示在任务页，便于发现进程未启动或卡死。
 
 在线更新的令牌保存到 `data/runtime.env`，启动时覆盖基础 `.env` 中的同名配置。该文件由 `codata` 用户写入，systemd 只需开放 `data/`；基础 `.env` 和代码可以保持只读。备份时必须同时包含 `.env` 与 `data/runtime.env`。
 

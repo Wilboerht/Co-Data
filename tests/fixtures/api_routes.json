@@ -228,6 +228,18 @@
     ]
   },
   {
+    "path": "/api/email/campaigns/{campaign_id}/pause",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
+    "path": "/api/email/campaigns/{campaign_id}/resume",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "path": "/api/email/creator-emails/{email_id}",
     "methods": [
       "DELETE"

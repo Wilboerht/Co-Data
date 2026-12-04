@@ -1416,6 +1416,8 @@ class ApiTests(unittest.TestCase):
             )
             self.assertEqual(account.status_code, 200, account.text)
             account_id = account.json()["id"]
+            with Database(self.settings.output_dir) as db:
+                db.mark_email_account_test(account_id, None)
             adopted = self.client.patch(
                 f"/api/rounds/{self.round_id}/creators/xhs/u1",
                 json={"status": "adopted"},
@@ -1500,6 +1502,15 @@ class ApiTests(unittest.TestCase):
             pending = self.client.get("/api/email/outbox?platform=xhs&status=pending")
             self.assertEqual(pending.json()["total"], 1)
             recipient_id = pending.json()["items"][0]["recipient_id"]
+            campaign_id = pending.json()["items"][0]["campaign_id"]
+            paused = self.client.post(
+                f"/api/email/campaigns/{campaign_id}/pause"
+            )
+            self.assertEqual(paused.status_code, 200, paused.text)
+            resumed = self.client.post(
+                f"/api/email/campaigns/{campaign_id}/resume"
+            )
+            self.assertEqual(resumed.status_code, 200, resumed.text)
             cancelled_recipient = self.client.post(
                 f"/api/email/outbox/{recipient_id}/cancel"
             )

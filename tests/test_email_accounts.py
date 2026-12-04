@@ -126,6 +126,12 @@ class EmailAccountDbTests(unittest.TestCase):
         self.assertEqual(updated["label"], "更新")
         with self.assertRaises(ValueError):
             self.db.add_creator_email("xhs", "u-email", "bad-email")
+        with self.assertRaises(ValueError):
+            self.db.add_creator_email(
+                "xhs",
+                "u-email",
+                "a@example.com><img/src=x/onerror=alert(1)>",
+            )
 
 
     def test_outbox_includes_not_adopted_with_reason(self) -> None:
@@ -417,6 +423,20 @@ class EmailAccountDbTests(unittest.TestCase):
         self.assertEqual(
             self.db.creator_emails("xhs", "u-email")[0]["label"], "重要客户"
         )
+
+    def test_unsubscribe_page_escapes_dynamic_content(self) -> None:
+        from codata.http_api.common import _unsubscribe_page
+
+        page = _unsubscribe_page(
+            "<script>alert(1)</script>",
+            '***@example.com"><img/src=x/onerror=alert(1)>',
+            token='"><script>alert(2)</script>',
+            confirm=True,
+        )
+        self.assertNotIn("<script>alert(1)</script>", page)
+        self.assertNotIn("<img/src=x/onerror=alert(1)>", page)
+        self.assertNotIn('"><script>alert(2)</script>', page)
+        self.assertIn("&lt;script&gt;", page)
 
 
 if __name__ == "__main__":

@@ -752,6 +752,7 @@ export interface Settings {
   platforms: PlatformSettings[];
   default_provider: string | null;
   email_public_url?: string;
+  email_public_url_valid?: boolean;
   email_smtp_allow_plaintext?: boolean;
 }
 

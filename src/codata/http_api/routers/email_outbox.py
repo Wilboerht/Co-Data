@@ -26,6 +26,7 @@ from ..common import (
     require_email_sender,
     settings,
     timezone,
+    valid_public_url,
 )
 
 router = APIRouter()
@@ -81,15 +82,19 @@ def send_email_outbox(
         raise HTTPException(404, "发件账号不存在")
     if not bool(account.get("enabled")):
         raise HTTPException(400, "发件账号已停用")
+    if not account.get("last_test_at"):
+        raise HTTPException(400, "请先完成发件账号的 SMTP 连接测试")
+    if str(account.get("last_test_error") or "").strip():
+        raise HTTPException(400, "发件账号最近一次 SMTP 测试失败，请修正后重新测试")
     if str(account.get("auth_error") or "").strip():
         raise HTTPException(400, "发件账号认证失败，请先更新密码并测试")
     _enforce_action_limit(f"email-outbox-send:{actor['id']}")
     if any(not is_visible_platform(item.platform) for item in payload.recipients):
         raise HTTPException(400, "邮件发送仅支持小红书和抖音")
-    if not settings.public_url:
+    if not valid_public_url(settings.public_url):
         raise HTTPException(
             400,
-            "请先在 .env 配置 CODATA_PUBLIC_URL，确保外联邮件包含可用的退订链接",
+            "请在 .env 配置有效的 CODATA_PUBLIC_URL（http/https 公网地址）后再发送",
         )
     template = (
         _template_for_actor(db, payload.template_id, actor)
@@ -231,6 +236,56 @@ def cancel_outbox_recipient(
     )
     return {"ok": True}
 
+@router.post("/api/email/campaigns/{campaign_id}/pause")
+def pause_email_campaign_route(
+    campaign_id: int,
+    http_request: Request,
+    actor: dict[str, Any] = Depends(require_email_sender),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    if not _campaign_for_actor(db, campaign_id, actor):
+        raise HTTPException(404, "发件活动不存在")
+    changed = db.pause_email_campaign(campaign_id, "用户手动暂停")
+    if not changed:
+        raise HTTPException(400, "当前活动状态不能暂停")
+    db.audit(
+        actor["id"],
+        "email.campaign_paused",
+        f"email_campaign:{campaign_id}",
+        _client_ip(http_request),
+        http_request.headers.get("user-agent", ""),
+    )
+    return {"paused": True}
+
+@router.post("/api/email/campaigns/{campaign_id}/resume")
+def resume_email_campaign_route(
+    campaign_id: int,
+    http_request: Request,
+    actor: dict[str, Any] = Depends(require_email_sender),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    if not _campaign_for_actor(db, campaign_id, actor):
+        raise HTTPException(404, "发件活动不存在")
+    if not valid_public_url(settings.public_url):
+        raise HTTPException(
+            400,
+            "请在 .env 配置有效的 CODATA_PUBLIC_URL（http/https 公网地址）后再恢复活动",
+        )
+    try:
+        changed = db.resume_email_campaign(campaign_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not changed:
+        raise HTTPException(400, "当前活动状态不能恢复")
+    db.audit(
+        actor["id"],
+        "email.campaign_resumed",
+        f"email_campaign:{campaign_id}",
+        _client_ip(http_request),
+        http_request.headers.get("user-agent", ""),
+    )
+    return {"resumed": True}
+
 @router.get("/api/email/worker-status")
 def email_worker_status(
     actor: dict[str, Any] = Depends(require_email_sender),
@@ -251,7 +306,7 @@ def email_worker_status(
     return {
         **state,
         "stale": stale,
-        "public_url_configured": bool(settings.public_url),
+        "public_url_configured": valid_public_url(settings.public_url),
     }
 
 

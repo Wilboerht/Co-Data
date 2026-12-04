@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import html
 import io
 import hmac
 import json
@@ -74,7 +75,7 @@ from ..auth import (
     verify_password,
 )
 from ..client import DataFlowClient, RnoteClient
-from ..config import PROJECT_ROOT, Settings, load_settings, runtime_env_path
+from ..config import PROJECT_ROOT, Settings, load_settings, runtime_env_path, valid_public_url
 from ..cooperation_statuses import (
     COOPERATION_OPEN_CODES,
     COOPERATION_STATUS_CODES,
@@ -467,6 +468,7 @@ def _settings_payload(include_paths: bool = False) -> dict[str, Any]:
         "platforms": platforms_payload,
         "default_provider": platforms_payload[0].get("default_provider") if platforms_payload else None,
         "email_public_url": settings.public_url,
+        "email_public_url_valid": valid_public_url(settings.public_url),
         "email_smtp_allow_plaintext": _plaintext_smtp_allowed(),
     }
 
@@ -883,16 +885,19 @@ def _campaign_payload(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _unsubscribe_page(title: str, message: str, *, token: str = "", confirm: bool = False) -> str:
+    safe_title = html.escape(str(title or ""))
+    safe_message = html.escape(str(message or ""))
+    safe_token = html.escape(str(token or ""), quote=True)
     form = ""
     if confirm:
         form = (
-            f'<form method="post" action="/api/email/unsubscribe?token={token}">'
+            f'<form method="post" action="/api/email/unsubscribe?token={safe_token}">'
             '<button type="submit">确认退订</button></form>'
         )
     return f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title}</title>
+<title>{safe_title}</title>
 <style>
 body{{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#f5f5f4;
 color:#1c1917;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}}
@@ -901,7 +906,7 @@ box-shadow:0 10px 30px rgba(0,0,0,.08);text-align:center}}
 h1{{font-size:20px;margin:0 0 12px}}p{{color:#57534e;line-height:1.6}}
 button{{margin-top:24px;padding:10px 24px;border:0;border-radius:999px;
 background:#1c1917;color:#fff;font-size:14px;cursor:pointer}}
-</style></head><body><main><h1>{title}</h1><p>{message}</p>{form}</main></body></html>"""
+</style></head><body><main><h1>{safe_title}</h1><p>{safe_message}</p>{form}</main></body></html>"""
 
 
 

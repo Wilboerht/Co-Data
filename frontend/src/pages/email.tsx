@@ -1,11 +1,13 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ChevronDown,
   Eye,
   EyeOff,
   LoaderCircle,
+  Pause,
   Pencil,
+  Play,
   Plus,
   RotateCcw,
   RotateCw,
@@ -481,6 +483,9 @@ export function EmailPage() {
     (account) => String(account.id) === activeAccountId,
   );
   const emailSendingEnabled = workerQuery.data?.public_url_configured === true;
+  const accountReady = Boolean(
+    activeAccount?.last_test_at && !activeAccount.last_test_error,
+  );
   const plaintextSmtpAllowed =
     settingsQuery.data?.email_smtp_allow_plaintext === true;
   const platformOptions = settingsQuery.data?.platforms?.length
@@ -614,6 +619,7 @@ export function EmailPage() {
             error instanceof Error ? error.message : "未知错误"
           }`,
         );
+        await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
       }
     },
     onError: (error) =>
@@ -658,6 +664,28 @@ export function EmailPage() {
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "恢复失败"),
+  });
+  const campaignPauseMutation = useMutation({
+    mutationFn: async ({
+      campaignId,
+      resume,
+    }: {
+      campaignId: number;
+      resume: boolean;
+    }) => {
+      if (resume) {
+        await api.resumeEmailCampaign(campaignId);
+        return;
+      }
+      await api.pauseEmailCampaign(campaignId);
+    },
+    onSuccess: async (_result, variables) => {
+      toast.success(variables.resume ? "发件活动已恢复" : "发件活动已暂停");
+      await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
+      await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "活动操作失败"),
   });
 
   const sendMutation = useMutation({
@@ -766,9 +794,13 @@ export function EmailPage() {
       toast.error("请先添加并选择发件账号");
       return;
     }
+    if (!accountReady) {
+      toast.error("请先完成发件账号的 SMTP 连接测试并确保测试成功");
+      return;
+    }
     if (!emailSendingEnabled) {
       toast.error(
-        "未配置 CODATA_PUBLIC_URL，自动邮件发送已禁用，请先完成服务端配置",
+        "CODATA_PUBLIC_URL 未配置或格式无效，自动邮件发送已禁用，请先完成服务端配置",
       );
       return;
     }
@@ -887,9 +919,9 @@ export function EmailPage() {
 
         <TabsContent value="accounts" className="space-y-6">
         <div className="space-y-6">
-          {settingsQuery.data && !settingsQuery.data.email_public_url ? (
+          {settingsQuery.data && !settingsQuery.data.email_public_url_valid ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              未配置 CODATA_PUBLIC_URL：可以添加账号并发送测试邮件，但自动发件队列会被禁用。
+              CODATA_PUBLIC_URL 未配置或格式无效：可以添加账号并发送测试邮件，但自动发件队列会被禁用。
             </div>
           ) : null}
           <Section
@@ -1149,7 +1181,7 @@ export function EmailPage() {
               ) : null}
               {!workerQuery.data.public_url_configured ? (
                 <div>
-                  未配置 CODATA_PUBLIC_URL：自动邮件发送已禁用。请配置可公网访问的地址并重启服务。
+                  CODATA_PUBLIC_URL 未配置或格式无效：自动邮件发送已禁用。请配置 http/https 公网地址并重启服务。
                 </div>
               ) : null}
             </div>
@@ -1298,12 +1330,15 @@ export function EmailPage() {
                     disabled={
                       sendMutation.isPending ||
                       selectedReadyCount === 0 ||
+                      !accountReady ||
                       !emailSendingEnabled
                     }
                     title={
-                      !emailSendingEnabled
-                        ? "未配置 CODATA_PUBLIC_URL，自动邮件发送已禁用"
-                        : undefined
+                      !accountReady
+                        ? "请先完成发件账号的 SMTP 连接测试"
+                        : !emailSendingEnabled
+                          ? "CODATA_PUBLIC_URL 未配置或格式无效，自动邮件发送已禁用"
+                          : undefined
                     }
                   >
                     <Send /> 发送选中（{selectedReadyCount}）
@@ -1464,16 +1499,58 @@ export function EmailPage() {
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end gap-1">
+                              {item.can_manage &&
+                              item.campaign_id &&
+                              item.campaign_status &&
+                              ["paused", "scheduled", "sending"].includes(
+                                item.campaign_status,
+                              ) ? (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    const resume = item.campaign_status === "paused";
+                                    if (
+                                      !resume &&
+                                      !window.confirm(
+                                        `暂停该发件活动？其余待发送记录也会暂停。`,
+                                      )
+                                    ) {
+                                      return;
+                                    }
+                                    campaignPauseMutation.mutate({
+                                      campaignId: item.campaign_id as number,
+                                      resume,
+                                    });
+                                  }}
+                                  disabled={campaignPauseMutation.isPending}
+                                >
+                                  {item.campaign_status === "paused" ? (
+                                    <Play />
+                                  ) : (
+                                    <Pause />
+                                  )}
+                                  {item.campaign_status === "paused"
+                                    ? "恢复活动"
+                                    : "暂停活动"}
+                                </Button>
+                              ) : null}
                               {item.status === "ready" && item.email ? (
                                 <Button
                                   size="sm"
                                   variant="outline"
                                   onClick={() => queueRows([item])}
-                                  disabled={sendMutation.isPending || !emailSendingEnabled}
-                                  title={
+                                  disabled={
+                                    sendMutation.isPending ||
+                                    !accountReady ||
                                     !emailSendingEnabled
-                                      ? "未配置 CODATA_PUBLIC_URL，自动邮件发送已禁用"
-                                      : undefined
+                                  }
+                                  title={
+                                    !accountReady
+                                      ? "请先完成发件账号的 SMTP 连接测试"
+                                      : !emailSendingEnabled
+                                        ? "CODATA_PUBLIC_URL 未配置或格式无效，自动邮件发送已禁用"
+                                        : undefined
                                   }
                                 >
                                   <Send /> 发送

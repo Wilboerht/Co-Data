@@ -11,7 +11,7 @@ from logging.handlers import RotatingFileHandler
 from typing import Any, Callable
 from zoneinfo import ZoneInfo
 
-from .config import Settings
+from .config import Settings, valid_public_url
 from .db import Database, utc_now
 from .email_crypto import EmailKeyError, decrypt_secret, key_fingerprint
 from .email_sender import EmailSendError, get_smtp_credential, send_plain_email
@@ -20,6 +20,7 @@ from .email_templates import creator_context, render_template
 from .platform_scope import platform_scope
 
 TICK_SECONDS = 5
+WORKER_STALE_SECONDS = 60
 MAX_ATTEMPTS = 3
 STUCK_MINUTES = 10
 RETRY_BACKOFF_SECONDS = (60, 300, 900)
@@ -660,7 +661,7 @@ def run_once(
         "skipped": 0,
         "processed": 0,
     }
-    if require_public_url and not public_url:
+    if require_public_url and not valid_public_url(public_url):
         return stats
     stats["recovered"] = _recover_stuck(db, now)
     signature = db.get_email_signature()
@@ -962,7 +963,7 @@ def start_email_worker(settings: Settings) -> None:
             try:
                 if not db.renew_email_worker(owner, now=now):
                     if not db.acquire_email_worker(
-                        owner, now=now, stale_seconds=180
+                        owner, now=now, stale_seconds=WORKER_STALE_SECONDS
                     ):
                         time.sleep(TICK_SECONDS)
                         continue

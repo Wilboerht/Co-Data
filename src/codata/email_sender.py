@@ -160,6 +160,8 @@ def _open_server(account: dict[str, Any], timeout: int = 15) -> smtplib.SMTP:
     if port < 1 or port > 65535:
         raise EmailSendError("SMTP 端口无效", kind="config")
     security = str(account.get("security") or "starttls").strip().lower()
+    if security not in {"ssl", "starttls", "none"}:
+        raise EmailSendError("SMTP 加密方式无效", kind="config")
     if security == "none" and not _allow_plaintext():
         raise EmailSendError(
             "未启用明文 SMTP；如需连接无加密的邮件服务器，"

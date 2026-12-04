@@ -50,7 +50,11 @@ from ..schema import SCHEMA
 
 
 
-EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+EMAIL_PATTERN = re.compile(
+    r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@"
+    r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$"
+)
 EMAIL_SECURITY_MODES = {"ssl", "starttls", "none"}
 EMAIL_ACCOUNT_SCOPES = {"personal", "shared"}
 

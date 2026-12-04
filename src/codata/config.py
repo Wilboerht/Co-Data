@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import ipaddress
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
@@ -12,6 +14,33 @@ PROJECT_ROOT = Path(os.environ.get("CODATA_ROOT") or Path(__file__).resolve().pa
 def runtime_env_path() -> Path:
     path = Path(os.getenv("CODATA_ENV_FILE", str(PROJECT_ROOT / ".env"))).expanduser()
     return path if path.is_absolute() else PROJECT_ROOT / path
+
+
+def valid_public_url(value: str) -> bool:
+    text = str(value or "").strip()
+    if not text:
+        return False
+    try:
+        parsed = urlparse(text)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return False
+    if parsed.username or parsed.password:
+        return False
+    host = str(parsed.hostname or "").strip().lower()
+    if not host or host == "localhost" or host.endswith(".local"):
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return True
+    return not (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_reserved
+    )
 
 
 def _env_csv(name: str, default: tuple[str, ...]) -> tuple[str, ...]:

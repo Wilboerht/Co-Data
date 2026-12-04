@@ -101,6 +101,13 @@ class EmailSenderTests(unittest.TestCase):
             with self.assertRaises(EmailSendError):
                 _open_server(account, timeout=1)
 
+    def test_unknown_security_mode_is_rejected(self) -> None:
+        account = {**ACCOUNT, "security": "bogus"}
+        with patch("codata.email_sender._validate_host", return_value="smtp.example.com"):
+            with self.assertRaises(EmailSendError) as raised:
+                _open_server(account, timeout=1)
+        self.assertEqual(raised.exception.kind, "config")
+
     def test_header_injection_is_sanitized(self) -> None:
         fake = FakeSMTP()
         with patch("codata.email_sender._validate_host", return_value="smtp.example.com"):
