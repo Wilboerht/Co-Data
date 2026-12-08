@@ -67,15 +67,17 @@ export function CreatorSheet({
   const canCollect = user?.role === "admin" || Boolean(user?.can_collect);
   const { refreshRounds } = useRound();
   const dirtyRef = useRef(false);
+  const cooperationDirtyRef = useRef(false);
   const bypassGuardRef = useRef(false);
   const [dirty, setDirty] = useState(false);
+  const [cooperationDirty, setCooperationDirty] = useState(false);
   const [activeRoundId, setActiveRoundId] = useState(roundId);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const [switchConfirmOpen, setSwitchConfirmOpen] = useState(false);
   const [platform, userId] = detailKey.split("|");
   useEffect(() => {
     if (roundId === activeRoundId) return;
-    if (dirtyRef.current) {
+    if (dirtyRef.current || cooperationDirtyRef.current) {
       setSwitchConfirmOpen(true);
       return;
     }
@@ -87,13 +89,13 @@ export function CreatorSheet({
     enabled: Boolean(platform && userId),
   });
   const requestClose = () => {
-    if (dirtyRef.current) {
+    if (dirtyRef.current || cooperationDirtyRef.current) {
       setCloseConfirmOpen(true);
       return;
     }
     onClose();
   };
-  useUnsavedGuard(dirty, "有未保存的标注，确定离开当前页面？", bypassGuardRef);
+  useUnsavedGuard(dirty || cooperationDirty, "有未保存的标注，确定离开当前页面？", bypassGuardRef);
 
   return (
     <Sheet open onOpenChange={(open) => { if (!open) requestClose(); }}>
@@ -134,6 +136,10 @@ export function CreatorSheet({
             detail={detail.data}
             statuses={statuses}
             cooperationStatuses={cooperationStatuses}
+            onCooperationDirtyChange={(value) => {
+              cooperationDirtyRef.current = value;
+              setCooperationDirty(value);
+            }}
             onSaved={async (updated) => {
               await queryClient.invalidateQueries({ queryKey: ["creators"] });
               await queryClient.invalidateQueries({ queryKey: ["facets"] });
@@ -174,7 +180,9 @@ export function CreatorSheet({
                 onClick={() => {
                   setCloseConfirmOpen(false);
                   dirtyRef.current = false;
+                  cooperationDirtyRef.current = false;
                   setDirty(false);
+                  setCooperationDirty(false);
                   bypassGuardRef.current = true;
                   onClose();
                 }}
@@ -209,6 +217,9 @@ export function CreatorSheet({
                 variant="destructive"
                 onClick={() => {
                   dirtyRef.current = false;
+                  cooperationDirtyRef.current = false;
+                  setDirty(false);
+                  setCooperationDirty(false);
                   setSwitchConfirmOpen(false);
                   setActiveRoundId(roundId);
                 }}
@@ -229,6 +240,7 @@ function CreatorDetailForm({
   statuses,
   cooperationStatuses,
   onSaved,
+  onCooperationDirtyChange,
   onDirtyChange,
 }: {
   roundId: number;
@@ -236,6 +248,7 @@ function CreatorDetailForm({
   statuses: StatusDef[];
   cooperationStatuses: CooperationStatusDef[];
   onSaved: (detail: CreatorDetail) => Promise<void>;
+  onCooperationDirtyChange: (dirty: boolean) => void;
   onDirtyChange: (dirty: boolean) => void;
 }) {
   const [status, setStatus] = useState(detail.status || "pending");
@@ -952,6 +965,7 @@ function CreatorDetailForm({
                 cooperation_case_id: detail.cooperation_case_id,
               }
             }
+            onDirtyChange={onCooperationDirtyChange}
             onChanged={async () => {
               await queryClient.invalidateQueries({
                 queryKey: ["creator", roundId, detail.platform, detail.user_id],

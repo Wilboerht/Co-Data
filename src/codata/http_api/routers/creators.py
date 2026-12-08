@@ -19,6 +19,7 @@ from ..common import (
     _csv,
     _detail_payload,
     _ensure_creator_exists,
+    _round_names_visible,
     _validated_cooperation_filters,
     _validated_cooperation_status,
     _validated_owner_filter,
@@ -106,7 +107,11 @@ def all_creator_facets(
             raise HTTPException(404, "轮次不存在")
     if platform and not is_visible_platform(platform):
         raise HTTPException(400, "达人库仅支持小红书和抖音")
-    return db.creator_facets(round_id, platform=platform)
+    result = db.creator_facets(round_id, platform=platform)
+    if not _round_names_visible():
+        result["sources"] = []
+        result["labels"] = []
+    return result
 
 @router.get("/api/rounds/{round_id}/creators")
 def list_creators(

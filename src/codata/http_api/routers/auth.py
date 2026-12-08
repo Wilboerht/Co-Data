@@ -63,7 +63,7 @@ def auth_login(
     username = normalize_username(payload.username)
     ip = _client_ip(request)
     user_agent = request.headers.get("user-agent", "")
-    keys = [f"ip:{ip}", f"user:{username}", f"user:{username}:{ip}"]
+    keys = [f"ip:{ip}", f"user:{username}:{ip}"]
     blocked = [key for key in keys if login_limiter.blocked(key)]
     if blocked:
         retry = max(login_limiter.retry_after(key) for key in blocked)

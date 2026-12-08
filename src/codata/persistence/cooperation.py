@@ -331,11 +331,29 @@ class CooperationMixin:
         elif allow_terminal_correction:
             completed_at = None
             closed_at = None
-        self._conn.execute(
-            "UPDATE cooperation_cases SET status = ?, status_updated_at = ?, "
-            "completed_at = ?, closed_at = ?, updated_at = ? WHERE id = ?",
-            (code, now, completed_at, closed_at, now, int(case_id)),
-        )
+        if expected_updated_at is None:
+            cur = self._conn.execute(
+                "UPDATE cooperation_cases SET status = ?, status_updated_at = ?, "
+                "completed_at = ?, closed_at = ?, updated_at = ? WHERE id = ?",
+                (code, now, completed_at, closed_at, now, int(case_id)),
+            )
+        else:
+            cur = self._conn.execute(
+                "UPDATE cooperation_cases SET status = ?, status_updated_at = ?, "
+                "completed_at = ?, closed_at = ?, updated_at = ? "
+                "WHERE id = ? AND updated_at = ?",
+                (
+                    code,
+                    now,
+                    completed_at,
+                    closed_at,
+                    now,
+                    int(case_id),
+                    expected_updated_at,
+                ),
+            )
+        if cur.rowcount != 1:
+            raise ValueError("合作记录已被其他人更新，请刷新后重试")
         self._add_cooperation_event_locked(
             case_id,
             "status_corrected" if allow_terminal_correction else "status_changed",
@@ -658,6 +676,14 @@ class CooperationMixin:
             if expected_updated_at is not None and case["updated_at"] != expected_updated_at:
                 raise ValueError("合作记录已被其他人更新，请刷新后重试")
             now = utc_now()
+            result = self._update_cooperation_case_status_locked(
+                case_id,
+                "completed",
+                note=note,
+                expected_updated_at=expected_updated_at,
+                actor_user_id=actor_user_id,
+                claim_user_id=actor_user_id,
+            )
             work_ids: list[int] = []
             for work in works or []:
                 cur = self._conn.execute(
@@ -682,22 +708,11 @@ class CooperationMixin:
                     case_id,
                     "work_added",
                     status_from=case["status"],
-                    status_to=case["status"],
+                    status_to="completed",
                     metadata={"work_id": work_id, "url": work["url"]},
                     actor_user_id=actor_user_id,
                     now=now,
                 )
-            current_case = self._cooperation_case_locked(case_id)
-            result = self._update_cooperation_case_status_locked(
-                case_id,
-                "completed",
-                note=note,
-                expected_updated_at=(
-                    current_case["updated_at"] if current_case else None
-                ),
-                actor_user_id=actor_user_id,
-                claim_user_id=actor_user_id,
-            )
             result["work_ids"] = work_ids
             result["summary"] = self._sync_cooperation_summary_locked(
                 case["platform"], case["user_id"]

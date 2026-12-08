@@ -118,6 +118,7 @@ from ..normalize import (
 )
 from ..platform_scope import VISIBLE_PLATFORM_CODES, is_visible_platform
 from ..platforms import PlatformConfigError, load_registry
+from ..processes import pid_alive
 from ..providers import build_provider
 from ..panel.queries import EXPORT_COLUMNS, JOB_STATUS_LABELS, PLATFORM_LABELS, ROUND_STATUS_LABELS
 from ..panel.runner import start_round_job, terminate_job_process
@@ -167,6 +168,23 @@ def _enforce_action_limit(key: str) -> None:
 
 
 
+def _prune_runtime_logs(retention_days: int) -> list[str]:
+    log_dir = settings.output_dir / "logs"
+    if not log_dir.exists():
+        return []
+    cutoff = datetime.now().timestamp() - max(1, retention_days) * 86400
+    errors: list[str] = []
+    for path in log_dir.rglob("*"):
+        if not path.is_file():
+            continue
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except OSError as exc:
+            errors.append(f"{path.name}: {exc}")
+    return errors
+
+
 def _run_maintenance() -> None:
     with Database(settings.output_dir) as db:
         db.reconcile_stale_jobs(settings.job_stale_minutes)
@@ -180,6 +198,8 @@ def _run_maintenance() -> None:
             apply=True,
         )
         db.prune_trash(settings.log_retention_days)
+    for error in _prune_runtime_logs(settings.log_retention_days):
+        print(f"[maintenance] log prune failed: {error}", file=sys.stderr)
 
 
 def _maintenance_loop() -> None:
@@ -1293,13 +1313,31 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=8501)
     args, _ = parser.parse_known_args()
     lock_path = settings.output_dir / ".codata-web.lock"
-    lock_path.write_text(
-        json.dumps(
-            {"pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat()},
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+    lock_payload = json.dumps(
+        {"pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat()},
+        ensure_ascii=False,
     )
+    acquired = False
+    for _attempt in range(2):
+        try:
+            with lock_path.open("x", encoding="utf-8") as handle:
+                handle.write(lock_payload)
+            acquired = True
+            break
+        except FileExistsError:
+            try:
+                existing = json.loads(lock_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                existing = {}
+            existing_pid = int(existing.get("pid") or 0)
+            if existing_pid and pid_alive(existing_pid):
+                raise SystemExit(
+                    f"另一个 codata-web 正在运行（PID {existing_pid}），"
+                    "请先停止旧实例"
+                )
+            lock_path.unlink(missing_ok=True)
+    if not acquired:
+        raise SystemExit("无法获取 codata-web 运行锁，请检查 data/.codata-web.lock")
     threading.Thread(
         target=start_email_worker,
         args=(settings,),
@@ -1311,6 +1349,11 @@ def main() -> None:
             "codata.api_server:app", host=args.host, port=args.port, reload=False
         )
     finally:
-        lock_path.unlink(missing_ok=True)
+        try:
+            current = json.loads(lock_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            current = {}
+        if int(current.get("pid") or 0) == os.getpid():
+            lock_path.unlink(missing_ok=True)
 
 __all__ = [name for name in globals() if not name.startswith("__")]

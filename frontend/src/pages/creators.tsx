@@ -290,12 +290,20 @@ export function CreatorsPage() {
   const syncingFromUrlRef = useRef(false);
   const filtersInitializedRef = useRef(false);
   const sortInitializedRef = useRef(false);
+  const syncingTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const serialized = canonicalSearch(params);
     if (serialized === lastUrlRef.current) return;
     lastUrlRef.current = serialized;
     syncingFromUrlRef.current = true;
+    if (syncingTimerRef.current !== null) {
+      window.clearTimeout(syncingTimerRef.current);
+    }
+    syncingTimerRef.current = window.setTimeout(() => {
+      syncingFromUrlRef.current = false;
+      syncingTimerRef.current = null;
+    }, 400);
     const roundValue = params.get("round");
     const parsedRound = roundValue ? Number(roundValue) : NaN;
     const nextRound =
@@ -417,14 +425,12 @@ export function CreatorsPage() {
       sortInitializedRef.current = true;
       return;
     }
+    if (syncingFromUrlRef.current) return;
     setPage(1);
   }, [sort, order]);
 
   useEffect(() => {
-    if (syncingFromUrlRef.current) {
-      if (debouncedSearch === (params.get("search") ?? "")) syncingFromUrlRef.current = false;
-      return;
-    }
+    if (syncingFromUrlRef.current) return;
     const serialized = canonicalSearch(currentParams);
     if (serialized === canonicalSearch(params)) return;
     lastUrlRef.current = serialized;
@@ -435,6 +441,15 @@ export function CreatorsPage() {
     ownerFilter, minFans, maxFans, onlyUnenriched, needsAction, sort, order,
     detailKey, detailRoundParam, params, setParams,
   ]);
+
+  useEffect(
+    () => () => {
+      if (syncingTimerRef.current !== null) {
+        window.clearTimeout(syncingTimerRef.current);
+      }
+    },
+    [],
+  );
 
   useEffect(() => {
     if (sourceFilter.length < 2) setSourceMode("any");

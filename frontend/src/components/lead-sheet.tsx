@@ -312,6 +312,7 @@ export function LeadSheet({
         platform_handle: draftPlatformHandle,
         profile_url: draftProfileUrl,
         source_round_id: sourceRoundId === "none" ? null : Number(sourceRoundId),
+        expected_updated_at: lead?.updated_at ?? undefined,
       }),
     onSuccess: async (updated) => {
       if (updated.match_error) {
@@ -325,7 +326,11 @@ export function LeadSheet({
   });
 
   const statusMutation = useMutation({
-    mutationFn: (status: string) => api.updateLead(leadId, { status }),
+    mutationFn: (status: string) =>
+      api.updateLead(leadId, {
+        status,
+        expected_updated_at: lead?.updated_at ?? undefined,
+      }),
     onSuccess: async (_updated, status) => {
       const label = statuses.find((item) => item.code === status)?.label ?? status;
       toast.success(`线索状态已更新为「${label}」`);
@@ -353,6 +358,7 @@ export function LeadSheet({
           platform_handle: draftPlatformHandle,
           profile_url: draftProfileUrl,
           source_round_id: sourceRoundId === "none" ? null : Number(sourceRoundId),
+          expected_updated_at: lead?.updated_at ?? undefined,
         });
       }
       return api.convertLead(leadId, {
@@ -396,6 +402,7 @@ export function LeadSheet({
           platform_handle: draftPlatformHandle,
           profile_url: draftProfileUrl,
           source_round_id: sourceRoundId === "none" ? null : Number(sourceRoundId),
+          expected_updated_at: lead?.updated_at ?? undefined,
         });
       }
       return api.verifyLead(leadId, {
@@ -444,6 +451,7 @@ export function LeadSheet({
         ...(suggestion.profile_url
           ? { profile_url: suggestion.profile_url }
           : {}),
+        expected_updated_at: lead?.updated_at ?? undefined,
       }),
     onSuccess: async (updated) => {
       if (updated.match_error) {

@@ -13,7 +13,6 @@ import { toast } from "sonner";
 import { api } from "@/shared/api";
 import { useAuth } from "@/shared/auth-context";
 import { fmtDateTime } from "@/shared/format";
-import { useUnsavedGuard } from "@/shared/use-unsaved-guard";
 import type {
   EmailTemplateRecord,
   EmailTemplateRecordInput,
@@ -62,13 +61,23 @@ const EMPTY_TEMPLATE: EmailTemplateRecordInput = {
   is_default: false,
 };
 
-export function EmailTemplatesPanel() {
+export function EmailTemplatesPanel({
+  onDirtyChange,
+}: {
+  onDirtyChange?: (dirty: boolean) => void;
+}) {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
   const queryClient = useQueryClient();
   const [editorOpen, setEditorOpen] = useState(false);
   const [editorDirty, setEditorDirty] = useState(false);
   const [editing, setEditing] = useState<EmailTemplateRecord | null>(null);
+  useEffect(() => {
+    onDirtyChange?.(editorDirty);
+    return () => {
+      if (editorDirty) onDirtyChange?.(false);
+    };
+  }, [editorDirty, onDirtyChange]);
 
   const closeEditor = () => {
     if (editorDirty && !window.confirm("邮件模板修改尚未保存，确定关闭？")) return;
@@ -336,10 +345,6 @@ function TemplateEditor({
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "保存模板失败"),
   });
-  useUnsavedGuard(
-    dirty && !saveMutation.isPending,
-    "邮件模板修改尚未保存，确定离开当前页面？",
-  );
   const previewMutation = useMutation({
     mutationFn: () =>
       api.previewEmailTemplate({ subject: form.subject, body: form.body }),

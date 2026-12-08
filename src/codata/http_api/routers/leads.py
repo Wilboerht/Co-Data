@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
+from ...persistence.leads import LeadConflictError
 from ..common import (
     Any,
     Database,
@@ -282,7 +283,10 @@ def update_lead(
     _ensure_lead_owner(lead, actor, "修改")
     if lead.get("status") == "converted":
         raise HTTPException(400, "已转达人的线索不可修改")
-    changes = payload.model_dump(exclude_unset=True)
+    changes = payload.model_dump(
+        exclude_unset=True, exclude={"expected_updated_at"}
+    )
+    expected_updated_at = payload.expected_updated_at
     merged = {**lead, **changes}
     if not _lead_identifiable(
         merged.get("nickname"),
@@ -291,11 +295,14 @@ def update_lead(
         merged.get("profile_url"),
     ):
         raise HTTPException(400, "昵称、平台账号、用户 ID 或主页链接至少保留一项")
-    if "source_round_id" in changes and changes["source_round_id"] is not None:
-        source_round = db.get_round(int(changes["source_round_id"]))
+    target_platform = str(
+        changes.get("platform", lead.get("platform")) or ""
+    ).strip().lower()
+    source_round_id = changes.get("source_round_id", lead.get("source_round_id"))
+    if source_round_id is not None:
+        source_round = db.get_round(int(source_round_id))
         if not source_round or not is_visible_platform(source_round.get("platform")):
             raise HTTPException(400, "来源轮次不存在")
-        target_platform = str(changes.get("platform", lead.get("platform")) or "").strip().lower()
         if str(source_round.get("platform") or "") != target_platform:
             raise HTTPException(400, "来源轮次平台与线索平台不一致")
     if "owner_user_id" in changes:
@@ -311,7 +318,13 @@ def update_lead(
     if "source" in changes:
         changes["source"] = normalize_lead_source(changes["source"])
     try:
-        db.update_lead(lead_id, **changes)
+        db.update_lead(
+            lead_id,
+            expected_updated_at=expected_updated_at,
+            **changes,
+        )
+    except LeadConflictError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     match_error = ""

@@ -4,6 +4,10 @@ from __future__ import annotations
 from .common import *  # noqa: F401,F403
 
 
+class LeadConflictError(RuntimeError):
+    """A lead changed after it was loaded."""
+
+
 LEAD_SELECT_SQL = """
 SELECT l.id, l.platform, l.nickname, l.account_id, l.platform_handle,
        l.identity_status, l.identity_confidence, l.identity_provider,
@@ -650,7 +654,14 @@ class LeadsMixin:
             raise
         return lead_id, True, False
 
-    def update_lead(self, lead_id: int, *, commit: bool = True, **fields: Any) -> None:
+    def update_lead(
+        self,
+        lead_id: int,
+        *,
+        commit: bool = True,
+        expected_updated_at: str | None = None,
+        **fields: Any,
+    ) -> None:
         allowed = {
             "platform",
             "nickname",
@@ -739,13 +750,18 @@ class LeadsMixin:
         old_round = current.get("source_round_id")
         updates["updated_at"] = utc_now()
         sets = ", ".join(f"{key} = ?" for key in updates)
+        expected = str(expected_updated_at or "").strip()
+        where = " WHERE id = ?" + (" AND updated_at = ?" if expected else "")
+        params: list[Any] = [*updates.values(), lead_id]
+        if expected:
+            params.append(expected)
         with self._write(commit):
             try:
-                self._conn.execute(
-                    f"UPDATE leads SET {sets} WHERE id = ?", [*updates.values(), lead_id]
-                )
+                cur = self._conn.execute(f"UPDATE leads SET {sets}{where}", params)
+                if expected and cur.rowcount == 0:
+                    raise LeadConflictError("线索已被其他会话修改，请刷新后重试")
             except sqlite3.IntegrityError as exc:
-                raise ValueError("账号或主页与现有线索冲突，无法保存") from exc
+                raise ValueError("账号或主页身份与已有线索冲突，无法保存") from exc
             if "source_round_id" in updates:
                 if new_round is not None:
                     self._conn.execute(

@@ -484,7 +484,10 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ items }),
     }),
-  updateLead: (leadId: number, payload: Partial<Lead>) =>
+  updateLead: (
+    leadId: number,
+    payload: Partial<Lead> & { expected_updated_at?: string },
+  ) =>
     request<LeadDetail & { match_error?: string }>(`/leads/${leadId}`, {
       method: "PATCH",
       body: JSON.stringify(payload),

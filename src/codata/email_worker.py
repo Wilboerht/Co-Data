@@ -312,7 +312,7 @@ def _claim_recipient(
             (now_iso, now_iso, int(campaign_id)),
         )
         if changed.rowcount == 0:
-            return None
+            raise RuntimeError("发件活动状态已变化，已回滚收件人领取")
         db._sync_email_creator_state_locked(
             str(row["creator_platform"]), str(row["creator_user_id"])
         )
@@ -961,6 +961,9 @@ def start_email_worker(settings: Settings) -> None:
         while True:
             now = utc_now()
             try:
+                if not valid_public_url(settings.public_url):
+                    time.sleep(TICK_SECONDS)
+                    continue
                 if not db.renew_email_worker(owner, now=now):
                     if not db.acquire_email_worker(
                         owner, now=now, stale_seconds=WORKER_STALE_SECONDS

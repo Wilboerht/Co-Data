@@ -700,11 +700,11 @@ class Pipeline:
             finished_at=utc_now(),
         ):
             raise JobCancelled("任务已取消")
-        updates: dict[str, Any] = {
-            "provider": provider.provider_id
-            if requested not in {"auto", "cheapest", "default"}
-            else requested,
-        }
+        updates: dict[str, Any] = {}
+        if requested in {"auto", "cheapest", "default"}:
+            updates["provider"] = requested
+        elif provider.provider_id == requested:
+            updates["provider"] = requested
         if snapshot_updated and search_complete and target_new is None:
             updates["latest_run_id"] = job_id
         self.db.update_round(round_id, **updates)

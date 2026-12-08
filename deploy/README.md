@@ -174,7 +174,7 @@ sudo ufw status
 备份（使用 SQLite 在线备份，服务无需长时间停机）：
 
 ```bash
-sudo install -d -m 700 /var/backups/codata
+sudo install -d -o codata -g codata -m 700 /var/backups/codata
 sudo /opt/codata/.venv/bin/python - <<'PY'
 import sqlite3
 from pathlib import Path
@@ -188,7 +188,7 @@ finally:
     target.close(); source.close()
 PY
 sudo tar -czf /var/backups/codata/env-$(date +%F).tar.gz -C /opt/codata --ignore-failed-read .env data/runtime.env
-sudo tar -czf /var/backups/codata/attachments-$(date +%F).tar.gz -C /opt/codata/data --ignore-failed-read cooperation_attachments
+sudo tar -czf /var/backups/codata/assets-$(date +%F).tar.gz -C /opt/codata/data --ignore-failed-read cooperation_attachments email_assets
 sudo chmod 600 /var/backups/codata/*
 ```
 
@@ -215,8 +215,8 @@ sudo cp /var/backups/codata/codata-YYYY-MM-DD.sqlite /opt/codata/data/codata.sql
 sudo chown codata:codata /opt/codata/data/codata.sqlite
 # 3. 恢复环境变量与合作附件（使用同一备份日期）
 sudo tar -xzf /var/backups/codata/env-YYYY-MM-DD.tar.gz -C /opt/codata
-sudo tar -xzf /var/backups/codata/attachments-YYYY-MM-DD.tar.gz -C /opt/codata/data
-sudo chown -R codata:codata /opt/codata/.env /opt/codata/data/runtime.env /opt/codata/data/cooperation_attachments
+sudo tar -xzf /var/backups/codata/assets-YYYY-MM-DD.tar.gz -C /opt/codata/data
+sudo chown -R codata:codata /opt/codata/.env /opt/codata/data/runtime.env /opt/codata/data/cooperation_attachments /opt/codata/data/email_assets
 sudo systemctl start codata
 curl -fsS http://127.0.0.1:8501/api/health
 ```

@@ -804,6 +804,39 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(bulk.json()["created"], 1)
         self.assertEqual(len(bulk.json()["errors"]), 1)
 
+    def test_lead_update_optimistic_lock(self) -> None:
+        created = self.client.post(
+            "/api/leads",
+            json={
+                "platform": "xhs",
+                "nickname": "lock-target",
+                "account_id": "lock-target-1",
+            },
+        )
+        self.assertEqual(created.status_code, 200, created.text)
+        lead_id = created.json()["id"]
+        lead = self.client.get(f"/api/leads/{lead_id}").json()
+        first = self.client.patch(
+            f"/api/leads/{lead_id}",
+            json={
+                "nickname": "lock-first",
+                "expected_updated_at": lead["updated_at"],
+            },
+        )
+        self.assertEqual(first.status_code, 200, first.text)
+        stale = self.client.patch(
+            f"/api/leads/{lead_id}",
+            json={
+                "nickname": "lock-second",
+                "expected_updated_at": lead["updated_at"],
+            },
+        )
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(
+            self.client.get(f"/api/leads/{lead_id}").json()["nickname"],
+            "lock-first",
+        )
+
     def test_filtered_export(self) -> None:
         self.client.patch(
             f"/api/rounds/{self.round_id}/creators/xhs/u1",

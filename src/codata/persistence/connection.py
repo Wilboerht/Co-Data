@@ -1,6 +1,9 @@
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
+import json
+import os
+
 from .common import *  # noqa: F401,F403
 from .common import _SCHEMA_LOCK, _SCHEMA_READY
 
@@ -13,6 +16,38 @@ class ConnectionMixin:
         self.raw_dir = self.root / "raw"
         self.raw_dir.mkdir(parents=True, exist_ok=True)
         self._db_path = self.root / "codata.sqlite"
+        self._allow_copy_migration = _allow_copy_migration
+        startup_lock = self._acquire_startup_lock()
+        try:
+            self._initialize_schema()
+        finally:
+            startup_lock.close()
+
+    def _assert_other_web_stopped(self) -> None:
+        lock_path = self.root / ".codata-web.lock"
+        if not lock_path.exists():
+            return
+        try:
+            payload = json.loads(lock_path.read_text(encoding="utf-8"))
+            pid = int(payload.get("pid") or 0)
+        except (OSError, ValueError, TypeError):
+            return
+        if pid and pid != os.getpid() and pid_alive(pid):
+            raise RuntimeError(
+                "检测到 codata-web 正在运行，请先停止服务再执行数据库迁移"
+            )
+
+    def _acquire_startup_lock(self) -> sqlite3.Connection:
+        lock_path = self.root / ".codata-schema.lock.sqlite"
+        lock = sqlite3.connect(
+            lock_path, timeout=30, isolation_level=None
+        )
+        lock.execute("PRAGMA busy_timeout=30000")
+        lock.execute("BEGIN EXCLUSIVE")
+        lock.execute("CREATE TABLE IF NOT EXISTS schema_startup_lock (id INTEGER)")
+        return lock
+
+    def _initialize_schema(self) -> None:
         self._open_connection()
         db_key = str(self._db_path.resolve())
         with _SCHEMA_LOCK:
@@ -25,10 +60,11 @@ class ConnectionMixin:
                 ).fetchone()
             )
             if (
-                _allow_copy_migration
+                self._allow_copy_migration
                 and has_data
                 and current_version < SCHEMA_VERSION
             ):
+                self._assert_other_web_stopped()
                 self._migrate_by_copy(current_version)
                 _SCHEMA_READY.pop(db_key, None)
             state = _SCHEMA_READY.get(db_key)
@@ -296,21 +332,6 @@ class ConnectionMixin:
                     "ALTER TABLE rounds ADD COLUMN provider_fallback "
                     "INTEGER NOT NULL DEFAULT 1"
                 )
-            self._conn.execute(
-                """
-                UPDATE creator_rounds SET target_new = 1
-                WHERE target_new = 0
-                  AND round_id IN (
-                      SELECT id FROM rounds WHERE collection_mode = 'target_new'
-                  )
-                  AND EXISTS (
-                      SELECT 1 FROM creators c
-                      WHERE c.platform = creator_rounds.platform
-                        AND c.user_id = creator_rounds.user_id
-                        AND c.fetched_at IS NOT NULL
-                  )
-                """
-            )
             hit_columns = {
                 row["name"]
                 for row in self._conn.execute("PRAGMA table_info(note_hits)").fetchall()

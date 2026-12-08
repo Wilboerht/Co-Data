@@ -468,7 +468,7 @@ class EmailAccountsMixin:
                        a.timezone AS account_timezone
                 FROM email_recipients r
                 JOIN email_campaigns c ON c.id = r.campaign_id
-                JOIN email_accounts a ON a.id = c.account_id
+                LEFT JOIN email_accounts a ON a.id = c.account_id
                 WHERE r.id = ?
                 """,
                 (int(recipient_id),),

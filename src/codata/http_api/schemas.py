@@ -106,6 +106,7 @@ class LeadUpdateRequest(BaseModel):
     source_round_id: int | None = None
     owner_user_id: int | None = None
     status: str | None = Field(None, max_length=30)
+    expected_updated_at: str | None = Field(None, max_length=80)
 
 class LeadVerifyRequest(BaseModel):
     provider: str = Field("auto", min_length=1, max_length=20)

@@ -289,7 +289,11 @@ def creator_facets(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     _visible_round_or_404(db, round_id)
-    return db.creator_facets(round_id, platform=platform)
+    result = db.creator_facets(round_id, platform=platform)
+    if not _round_names_visible():
+        result["sources"] = []
+        result["labels"] = []
+    return result
 
 @router.get("/api/rounds/{round_id}/job")
 def latest_job(round_id: int, db: Database = Depends(get_db)) -> dict[str, Any] | None:

@@ -66,7 +66,7 @@ def set_settings(value):
 
 
 _ROUND_NAMES_VISIBLE: ContextVar[bool] = ContextVar(
-    "codata_round_names_visible", default=True
+    "codata_round_names_visible", default=False
 )
 
 

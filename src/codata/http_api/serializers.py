@@ -320,6 +320,10 @@ def _creator_dict(row: dict[str, Any]) -> dict[str, Any]:
     if not _round_names_visible():
         payload["round_name"] = ""
         payload["data_round"] = ""
+        payload["source_keywords"] = []
+        payload["source_labels"] = []
+        payload["matched_keywords"] = ""
+        payload["source"] = ""
     return payload
 
 def _queue_item(row: dict[str, Any]) -> dict[str, Any]:
@@ -349,6 +353,7 @@ def _queue_item(row: dict[str, Any]) -> dict[str, Any]:
     }
     if not _round_names_visible():
         payload["round_name"] = ""
+        payload["source_keywords"] = []
     return payload
 
 
@@ -417,6 +422,8 @@ def _lead_detail(db: Database, lead_id: int) -> dict[str, Any]:
             item["round_name"] = ""
             if "data_round" in item:
                 item["data_round"] = ""
+            if "source_keywords" in item:
+                item["source_keywords"] = []
         for item in (*attempts, *identity_events):
             if item.get("confidence") == "round_account_id":
                 item["confidence"] = "auto"

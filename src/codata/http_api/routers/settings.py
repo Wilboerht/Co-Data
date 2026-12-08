@@ -28,6 +28,8 @@ from ..common import (
     _public_error,
     _round_names_visible,
     _settings_payload,
+    _plaintext_smtp_allowed,
+    valid_public_url,
     build_provider,
     get_db,
     load_registry,
@@ -87,6 +89,8 @@ def api_settings(request: Request) -> dict[str, Any]:
             "platforms": [],
             "default_provider": None,
             "email_public_url": settings.public_url,
+            "email_public_url_valid": valid_public_url(settings.public_url),
+            "email_smtp_allow_plaintext": _plaintext_smtp_allowed(),
         }
     return _settings_payload(include_paths=bool(user and user.get("role") == "admin"))
 

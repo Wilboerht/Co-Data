@@ -1,5 +1,6 @@
-﻿import { useEffect, useState } from "react";
+﻿import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import {
   ChevronDown,
   Eye,
@@ -384,8 +385,14 @@ export function EmailPage() {
   const canCollect = isAdmin || Boolean(user?.can_collect);
   const queryClient = useQueryClient();
 
-  const [tab, setTab] = useState<"outbox" | "accounts" | "templates">("outbox");
-  const [selectedAccountId, setSelectedAccountId] = useState("");
+  const [params, setParams] = useSearchParams();
+  const requestedTab = params.get("tab");
+  const initialTab =
+    requestedTab === "accounts" || requestedTab === "templates"
+      ? requestedTab
+      : "outbox";
+  const [tab, setTab] = useState<"outbox" | "accounts" | "templates">(initialTab);
+  const [selectedAccountId, setSelectedAccountId] = useState(params.get("account") ?? "");
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<EmailAccount | null>(null);
   const [accountForm, setAccountForm] = useState<EmailAccountInput>({
@@ -398,18 +405,57 @@ export function EmailPage() {
   const [showAccountPassword, setShowAccountPassword] = useState(false);
   const [testRecipient, setTestRecipient] = useState("");
   const [accountDirty, setAccountDirty] = useState(false);
+  const [templateDirty, setTemplateDirty] = useState(false);
+  const [signatureDirty, setSignatureDirty] = useState(false);
 
-  const [search, setSearch] = useState("");
-  const [searchInput, setSearchInput] = useState("");
-  const [platform, setPlatform] = useState("all");
-  const [owner, setOwner] = useState("all");
-  const [roundId, setRoundId] = useState("all");
-  const [status, setStatus] = useState("");
-  const [page, setPage] = useState(1);
+  const [searchInput, setSearchInput] = useState(params.get("search") ?? "");
+  const [search, setSearch] = useState((params.get("search") ?? "").trim());
+  const [platform, setPlatform] = useState(params.get("platform") ?? "all");
+  const [owner, setOwner] = useState(params.get("owner") ?? "all");
+  const [roundId, setRoundId] = useState(params.get("round") ?? "all");
+  const [status, setStatus] = useState(params.get("status") ?? "");
+  const [page, setPage] = useState(Math.max(1, Number(params.get("page")) || 1));
   const [selected, setSelected] = useState<Record<string, EmailOutboxItem>>({});
   const [emailDrafts, setEmailDrafts] = useState<Record<string, string>>({});
 
+  const lastUrlRef = useRef(params.toString());
+  const syncingFromUrlRef = useRef(false);
+  const syncingTimerRef = useRef<number | null>(null);
+  const searchInitialized = useRef(false);
+
   useEffect(() => {
+    const serialized = params.toString();
+    if (serialized === lastUrlRef.current) return;
+    lastUrlRef.current = serialized;
+    syncingFromUrlRef.current = true;
+    if (syncingTimerRef.current !== null) {
+      window.clearTimeout(syncingTimerRef.current);
+    }
+    syncingTimerRef.current = window.setTimeout(() => {
+      syncingFromUrlRef.current = false;
+      syncingTimerRef.current = null;
+    }, 400);
+    const nextTab = params.get("tab");
+    setTab(
+      nextTab === "accounts" || nextTab === "templates" ? nextTab : "outbox",
+    );
+    setSelectedAccountId(params.get("account") ?? "");
+    setSearchInput(params.get("search") ?? "");
+    setSearch((params.get("search") ?? "").trim());
+    setPlatform(params.get("platform") ?? "all");
+    setOwner(params.get("owner") ?? "all");
+    setRoundId(params.get("round") ?? "all");
+    setStatus(params.get("status") ?? "");
+    setPage(Math.max(1, Number(params.get("page")) || 1));
+    setSelected({});
+  }, [params]);
+
+  useEffect(() => {
+    if (!searchInitialized.current) {
+      searchInitialized.current = true;
+      return;
+    }
+    if (syncingFromUrlRef.current) return;
     const timer = window.setTimeout(() => {
       setSearch(searchInput.trim());
       setPage(1);
@@ -417,6 +463,36 @@ export function EmailPage() {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+
+  useEffect(() => {
+    if (syncingFromUrlRef.current) return;
+    const next = new URLSearchParams(params);
+    const setOrDelete = (key: string, value: string) => {
+      if (value) next.set(key, value);
+      else next.delete(key);
+    };
+    setOrDelete("tab", tab === "outbox" ? "" : tab);
+    setOrDelete("account", selectedAccountId);
+    setOrDelete("search", search.trim());
+    setOrDelete("platform", platform === "all" ? "" : platform);
+    setOrDelete("owner", owner === "all" ? "" : owner);
+    setOrDelete("round", roundId === "all" ? "" : roundId);
+    setOrDelete("status", status);
+    setOrDelete("page", page > 1 ? String(page) : "");
+    if (next.toString() !== params.toString()) {
+      lastUrlRef.current = next.toString();
+      setParams(next, { replace: true });
+    }
+  }, [tab, selectedAccountId, search, platform, owner, roundId, status, page, params, setParams]);
+
+  useEffect(
+    () => () => {
+      if (syncingTimerRef.current !== null) {
+        window.clearTimeout(syncingTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const accountsQuery = useQuery({
     queryKey: ["email-accounts"],
@@ -471,15 +547,28 @@ export function EmailPage() {
     enabled: tab === "outbox",
     refetchInterval: 5000,
   });
+  useEffect(() => {
+    const total = outboxQuery.data?.total;
+    if (total === undefined) return;
+    const limit = outboxQuery.data?.page_size ?? 50;
+    const maxPage = Math.max(1, Math.ceil(total / limit));
+    if (page > maxPage) setPage(maxPage);
+  }, [outboxQuery.data?.total, outboxQuery.data?.page_size, page]);
 
   const accounts = accountsQuery.data?.items ?? [];
   useEffect(() => {
+    if (!accountsQuery.isSuccess || accountsQuery.isFetching) return;
     if (!selectedAccountId) return;
     if (!accounts.some((account) => String(account.id) === selectedAccountId)) {
       setSelectedAccountId("");
       setSelected({});
     }
-  }, [accounts, selectedAccountId]);
+  }, [
+    accounts,
+    accountsQuery.isFetching,
+    accountsQuery.isSuccess,
+    selectedAccountId,
+  ]);
   const activeAccountId =
     selectedAccountId || (accounts[0] ? String(accounts[0].id) : "");
   const activeAccount = accounts.find(
@@ -487,7 +576,10 @@ export function EmailPage() {
   );
   const emailSendingEnabled = workerQuery.data?.public_url_configured === true;
   const accountReady = Boolean(
-    activeAccount?.last_test_at && !activeAccount.last_test_error,
+    activeAccount?.enabled &&
+      !activeAccount.auth_error &&
+      activeAccount.last_test_at &&
+      !activeAccount.last_test_error,
   );
   const plaintextSmtpAllowed =
     settingsQuery.data?.email_smtp_allow_plaintext === true;
@@ -595,6 +687,7 @@ export function EmailPage() {
       setAccountDirty(false);
       setEditingAccount(saved);
       await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
+      setSelectedAccountId(String(saved.id));
       await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
       if (!shouldTest) {
         toast.success(
@@ -892,8 +985,10 @@ export function EmailPage() {
   };
 
   useUnsavedGuard(
-    accountDialogOpen && accountDirty && !accountMutation.isPending,
-    "发件账号修改尚未保存，确定离开当前页面？",
+    (accountDialogOpen && accountDirty && !accountMutation.isPending) ||
+      templateDirty ||
+      signatureDirty,
+    "有邮件设置修改尚未保存，确定离开当前页面？",
   );
 
   const accountFormIncomplete =
@@ -909,9 +1004,15 @@ export function EmailPage() {
     <Page>
       <Tabs
         value={tab}
-        onValueChange={(value) =>
-          setTab(value as "outbox" | "accounts" | "templates")
-        }
+        onValueChange={(value) => {
+          if (
+            (templateDirty || signatureDirty) &&
+            !window.confirm("邮件设置修改尚未保存，确定切换？")
+          ) {
+            return;
+          }
+          setTab(value as "outbox" | "accounts" | "templates");
+        }}
         className="flex flex-1 flex-col gap-6"
       >
         <PageHeader
@@ -1187,12 +1288,21 @@ export function EmailPage() {
             </p>
           ) : null}
 
+          {workerQuery.error ? (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              无法读取邮件后台状态：
+              {workerQuery.error instanceof Error
+                ? workerQuery.error.message
+                : "请稍后重试"}
+            </div>
+          ) : null}
+
           {workerQuery.data &&
-          (workerQuery.data.stale ||
+          ((workerQuery.data.stale && workerQuery.data.public_url_configured) ||
             Boolean(workerQuery.data.last_error) ||
             !workerQuery.data.public_url_configured) ? (
             <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              {workerQuery.data.stale ? (
+              {workerQuery.data.stale && workerQuery.data.public_url_configured ? (
                 <div className="font-medium">
                   {workerQuery.data.last_tick_at
                     ? `发件 worker 心跳超时（最近 ${fmtDateTime(workerQuery.data.last_tick_at)}）`
@@ -1674,8 +1784,10 @@ export function EmailPage() {
         </TabsContent>
 
         <TabsContent value="templates" className="space-y-6">
-          <EmailTemplatesPanel />
-          {isAdmin ? <EmailSignatureSection /> : null}
+          <EmailTemplatesPanel onDirtyChange={setTemplateDirty} />
+          {isAdmin ? (
+            <EmailSignatureSection onDirtyChange={setSignatureDirty} />
+          ) : null}
         </TabsContent>
       </Tabs>
 
@@ -1971,10 +2083,7 @@ export function EmailPage() {
                       id="account-test-recipient"
                       type="email"
                       value={testRecipient}
-                      onChange={(event) => {
-                        setTestRecipient(event.target.value);
-                        setAccountDirty(true);
-                      }}
+                      onChange={(event) => setTestRecipient(event.target.value)}
                       placeholder="name@example.com"
                     />
                     {editingAccount ? (

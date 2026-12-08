@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
+from ...email_worker import WORKER_STALE_SECONDS
 from ..common import (
     Any,
     Database,
@@ -299,7 +300,9 @@ def email_worker_status(
             stamp = datetime.fromisoformat(heartbeat.replace("Z", "+00:00"))
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=timezone.utc)
-            stale = (datetime.now(timezone.utc) - stamp).total_seconds() > 120
+            stale = (
+                datetime.now(timezone.utc) - stamp
+            ).total_seconds() > WORKER_STALE_SECONDS
         except ValueError:
             stale = True
     state.pop("owner", None)

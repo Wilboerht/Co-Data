@@ -18,10 +18,13 @@ def runtime_env_path() -> Path:
 
 def valid_public_url(value: str) -> bool:
     text = str(value or "").strip()
-    if not text:
+    if not text or any(ch.isspace() or ord(ch) < 32 for ch in text):
+        return False
+    if "\\" in text:
         return False
     try:
         parsed = urlparse(text)
+        port = parsed.port
     except ValueError:
         return False
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
@@ -30,9 +33,24 @@ def valid_public_url(value: str) -> bool:
         return False
     if parsed.username or parsed.password:
         return False
-    host = str(parsed.hostname or "").strip().lower()
+    if port is not None and not (1 <= port <= 65535):
+        return False
+    host = str(parsed.hostname or "").strip().lower().rstrip(".")
     if not host or host == "localhost" or host.endswith(".local"):
         return False
+    if any(ch in host for ch in " \t\r\n\\"):
+        return False
+    if host.replace(".", "").isdigit():
+        try:
+            address = ipaddress.IPv4Address(host)
+        except ValueError:
+            return False
+        return not (
+            address.is_private
+            or address.is_loopback
+            or address.is_link_local
+            or address.is_reserved
+        )
     try:
         address = ipaddress.ip_address(host)
     except ValueError:

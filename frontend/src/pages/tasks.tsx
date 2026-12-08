@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, RotateCw } from "lucide-react";
@@ -50,11 +50,25 @@ export function TasksPage() {
   const navigate = useNavigate();
   const canCollect = user?.role === "admin" || Boolean(user?.can_collect);
   const isAdmin = user?.role === "admin";
-  const [showArchived, setShowArchived] = useState(false);
   const [params, setParams] = useSearchParams();
   const roundParam = Number(params.get("round")) || null;
-  const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
+  const [showArchived, setShowArchived] = useState(params.get("archived") === "1");
+  const [search, setSearch] = useState(params.get("search") ?? "");
+  const [statusFilter, setStatusFilter] = useState(params.get("status") ?? "all");
+  const querySuffix = params.toString() ? `?${params.toString()}` : "";
+
+  useEffect(() => {
+    const next = new URLSearchParams(params);
+    if (search.trim()) next.set("search", search.trim());
+    else next.delete("search");
+    if (statusFilter !== "all") next.set("status", statusFilter);
+    else next.delete("status");
+    if (showArchived) next.set("archived", "1");
+    else next.delete("archived");
+    if (next.toString() !== params.toString()) {
+      setParams(next, { replace: true });
+    }
+  }, [search, statusFilter, showArchived, params, setParams]);
 
   const tasksQuery = useQuery({
     queryKey: ["task-list", showArchived],
@@ -241,11 +255,11 @@ export function TasksPage() {
                   <TableRow
                     key={item.id}
                     className="cursor-pointer hover:bg-muted/50"
-                    onClick={() => navigate(`/tasks/${item.id}`)}
+                    onClick={() => navigate(`/tasks/${item.id}${querySuffix}`)}
                   >
                     <TableCell className="font-medium">
                       <Link
-                        to={`/tasks/${item.id}`}
+                        to={`/tasks/${item.id}${querySuffix}`}
                         className="block truncate underline-offset-4 hover:underline"
                         onClick={(event) => event.stopPropagation()}
                       >

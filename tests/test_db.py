@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from codata import jobs
 from codata.config import Settings
 from codata.db import Database, JobBusyError, SCHEMA, SCHEMA_VERSION
+from codata.persistence.leads import LeadConflictError
 from codata.normalize import normalize_user_info
 from helpers import user_payload
 
@@ -512,6 +513,22 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(
             [row["round_id"] for row in self.db.lead_rounds(lead_id)], [second]
         )
+
+    def test_update_lead_optimistic_lock(self) -> None:
+        lead_id = self.db.create_lead(platform="xhs", nickname="lock")
+        before = self.db.get_lead(lead_id)
+        self.db.update_lead(
+            lead_id,
+            nickname="first",
+            expected_updated_at=before["updated_at"],
+        )
+        with self.assertRaises(LeadConflictError):
+            self.db.update_lead(
+                lead_id,
+                nickname="second",
+                expected_updated_at=before["updated_at"],
+            )
+        self.assertEqual(self.db.get_lead(lead_id)["nickname"], "first")
 
     def test_creator_claim(self) -> None:
         round_id = self._seed_round()

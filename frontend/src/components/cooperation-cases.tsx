@@ -4,7 +4,6 @@ import { Download, ExternalLink, FileUp, Info, LoaderCircle, Pencil, Plus, Trash
 import { toast } from "sonner";
 import { api, downloadFile } from "@/shared/api";
 import { useAuth } from "@/shared/auth-context";
-import { useUnsavedGuard } from "@/shared/use-unsaved-guard";
 import { fmtDateOnly, fmtDateTime, safeHttpUrl, safeSameOriginUrl } from "@/shared/format";
 import type {
   CooperationCase,
@@ -109,6 +108,7 @@ export function CooperationRecords({
   cases,
   summary,
   onChanged,
+  onDirtyChange,
   className,
 }: {
   platform: string;
@@ -118,6 +118,7 @@ export function CooperationRecords({
   cases: CooperationCase[];
   summary: CooperationSummary;
   onChanged: () => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
   className?: string;
 }) {
   const queryClient = useQueryClient();
@@ -129,6 +130,9 @@ export function CooperationRecords({
   const [completeDialogOpen, setCompleteDialogOpen] = useState(false);
   const [deletedCaseId, setDeletedCaseId] = useState<number | null>(null);
   const [caseDraftDirty, setCaseDraftDirty] = useState(false);
+  useEffect(() => {
+    onDirtyChange?.(caseDraftDirty);
+  }, [caseDraftDirty, onDirtyChange]);
   const selectCase = (caseId: number) => {
     if (caseId === selectedCaseId) return;
     if (
@@ -385,7 +389,6 @@ function CaseDetail({
   useEffect(() => {
     onDirtyChange(draftsDirty);
   }, [draftsDirty, onDirtyChange]);
-  useUnsavedGuard(draftsDirty, "合作记录有未保存内容，确定离开当前页面？");
 
   useEffect(() => {
     setSummary(item.summary || "");

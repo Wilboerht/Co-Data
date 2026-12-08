@@ -122,12 +122,20 @@ export function LeadsPage() {
   const lastUrlRef = useRef(canonicalSearch(params));
   const syncingFromUrlRef = useRef(false);
   const filtersInitializedRef = useRef(false);
+  const syncingTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     const serialized = canonicalSearch(params);
     if (serialized === lastUrlRef.current) return;
     lastUrlRef.current = serialized;
     syncingFromUrlRef.current = true;
+    if (syncingTimerRef.current !== null) {
+      window.clearTimeout(syncingTimerRef.current);
+    }
+    syncingTimerRef.current = window.setTimeout(() => {
+      syncingFromUrlRef.current = false;
+      syncingTimerRef.current = null;
+    }, 400);
     const nextRound = canCollect ? Number(params.get("round")) : NaN;
     setRoundFilter(Number.isFinite(nextRound) && nextRound > 0 ? nextRound : null);
     setPlatform(params.get("platform") ?? "");
@@ -180,15 +188,21 @@ export function LeadsPage() {
   }, [roundFilter, platform, debouncedSearch, statusFilter, sourceFilter, owner]);
 
   useEffect(() => {
-    if (syncingFromUrlRef.current) {
-      if (debouncedSearch === (params.get("search") ?? "")) syncingFromUrlRef.current = false;
-      return;
-    }
+    if (syncingFromUrlRef.current) return;
     const serialized = canonicalSearch(currentParams);
     if (serialized === canonicalSearch(params)) return;
     lastUrlRef.current = serialized;
     setParams(currentParams, { replace: true });
   }, [roundFilter, platform, debouncedSearch, statusFilter, sourceFilter, owner, page, pageSize, selectedLeadId, params, setParams]);
+
+  useEffect(
+    () => () => {
+      if (syncingTimerRef.current !== null) {
+        window.clearTimeout(syncingTimerRef.current);
+      }
+    },
+    [],
+  );
 
   const query: LeadQuery = useMemo(
     () => ({

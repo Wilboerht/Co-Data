@@ -3,6 +3,10 @@ from __future__ import annotations
 
 from .common import *  # noqa: F401,F403
 
+import logging
+
+logger = logging.getLogger("codata.audit")
+
 
 class AuditMixin:
     def audit(
@@ -14,19 +18,22 @@ class AuditMixin:
         user_agent: str | None = None,
         details: dict[str, Any] | None = None,
     ) -> None:
-        with self._conn:
-            self._conn.execute(
-                """
-                INSERT INTO audit_log (user_id, action, target, ip, user_agent, details, ts)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    user_id,
-                    action,
-                    target,
-                    ip,
-                    (user_agent or "")[:300],
-                    json.dumps(details or {}, ensure_ascii=False),
-                    utc_now(),
-                ),
-            )
+        try:
+            with self._conn:
+                self._conn.execute(
+                    """
+                    INSERT INTO audit_log (user_id, action, target, ip, user_agent, details, ts)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        user_id,
+                        action,
+                        target,
+                        ip,
+                        (user_agent or "")[:300],
+                        json.dumps(details or {}, ensure_ascii=False),
+                        utc_now(),
+                    ),
+                )
+        except Exception:
+            logger.exception("audit write failed: %s", action)

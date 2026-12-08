@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, ArrowLeft, Info, RotateCcw, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -83,9 +83,10 @@ const PROVIDER_LABELS: Record<string, string> = {
 };
 
 function BackLink() {
+  const location = useLocation();
   return (
     <Link
-      to="/tasks"
+      to={`/tasks${location.search}`}
       className="inline-flex items-center gap-1 text-sm text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
     >
       <ArrowLeft className="size-4" aria-hidden="true" />
