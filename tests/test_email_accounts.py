@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -347,6 +348,30 @@ class EmailAccountDbTests(unittest.TestCase):
         )
         again = self._campaign(account_id=account_id, schedule=True)
         self.assertEqual(again["inserted"], 1)
+
+    def test_unknown_resolution_uses_account_timezone_for_sent_date(self) -> None:
+        account_id = self._account()
+        self.db.update_email_account(account_id, timezone="Asia/Shanghai")
+        campaign = self._campaign(account_id=account_id, schedule=True)
+        recipient = self.db.email_campaign_recipients(campaign["campaign_id"])["items"][0]
+        self.db._conn.execute(
+            "UPDATE email_recipients SET status = 'failed', error_code = 'unknown' WHERE id = ?",
+            (recipient["id"],),
+        )
+        self.db._conn.commit()
+        self.db.sync_email_creator_state("xhs", "u-email")
+
+        with patch(
+            "codata.persistence.email_accounts.utc_now",
+            return_value="2026-01-01T16:30:00+00:00",
+        ):
+            self.db.resolve_email_unknown(
+                int(recipient["id"]), delivered=True, actor_user_id=1
+            )
+
+        resolved = self.db.email_recipient(int(recipient["id"]))
+        self.assertEqual(resolved["sent_at"], "2026-01-01T16:30:00+00:00")
+        self.assertEqual(resolved["sent_date"], "2026-01-02")
 
     def test_bulk_resume_only_recovers_fixed_auth_campaigns(self) -> None:
         account_id = self._account()

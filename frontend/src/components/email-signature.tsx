@@ -1,9 +1,10 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, LoaderCircle, Pencil, Trash2, Upload } from "lucide-react";
 import { toast } from "sonner";
 import { api } from "@/shared/api";
 import type { EmailSignature, EmailSignatureInput } from "@/shared/types";
+import { useUnsavedGuard } from "@/shared/use-unsaved-guard";
 import { Section } from "@/components/page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,6 +52,12 @@ function toInput(signature: EmailSignature): EmailSignatureInput {
 export function EmailSignatureSection() {
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
+  const [editorDirty, setEditorDirty] = useState(false);
+  const closeEditor = () => {
+    if (editorDirty && !window.confirm("公司签名修改尚未保存，确定关闭？")) return;
+    setEditorDirty(false);
+    setOpen(false);
+  };
   const query = useQuery({
     queryKey: ["email-signature"],
     queryFn: api.getEmailSignature,
@@ -127,7 +134,13 @@ export function EmailSignatureSection() {
         {summary}
       </Section>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(nextOpen) => {
+          if (nextOpen) setOpen(true);
+          else closeEditor();
+        }}
+      >
         <DialogContent className="grid max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-3xl">
           <DialogHeader className="space-y-1.5 border-b px-5 pt-5 pr-12 pb-3">
             <DialogTitle>公司邮件签名</DialogTitle>
@@ -138,7 +151,8 @@ export function EmailSignatureSection() {
           {signature && open ? (
             <SignatureEditor
               initial={signature}
-              onClose={() => setOpen(false)}
+              onClose={closeEditor}
+              onDirtyChange={setEditorDirty}
               onChanged={() =>
                 void queryClient.invalidateQueries({ queryKey: ["email-signature"] })
               }
@@ -154,16 +168,24 @@ function SignatureEditor({
   initial,
   onClose,
   onChanged,
+  onDirtyChange,
 }: {
   initial: EmailSignature;
   onClose: () => void;
   onChanged: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<EmailSignatureInput>(toInput(initial));
+  const [savedForm, setSavedForm] = useState<EmailSignatureInput>(toInput(initial));
   const [logoUrl, setLogoUrl] = useState(initial.logo_url);
+  const dirty = JSON.stringify(form) !== JSON.stringify(savedForm);
   const [previewHtml, setPreviewHtml] = useState("");
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
 
   const patch = (value: Partial<EmailSignatureInput>) =>
     setForm((current) => ({ ...current, ...value }));
@@ -171,6 +193,7 @@ function SignatureEditor({
   const saveMutation = useMutation({
     mutationFn: () => api.updateEmailSignature(form),
     onSuccess: async () => {
+      setSavedForm(form);
       toast.success("公司签名已保存");
       await queryClient.invalidateQueries({ queryKey: ["email-signature"] });
       onChanged();
@@ -178,6 +201,10 @@ function SignatureEditor({
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "保存签名失败"),
   });
+  useUnsavedGuard(
+    dirty && !saveMutation.isPending,
+    "公司签名修改尚未保存，确定离开当前页面？",
+  );
   const uploadMutation = useMutation({
     mutationFn: (file: File) => api.uploadEmailSignatureLogo(file),
     onSuccess: async (signature) => {

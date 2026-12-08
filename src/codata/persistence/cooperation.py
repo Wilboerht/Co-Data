@@ -687,11 +687,14 @@ class CooperationMixin:
                     actor_user_id=actor_user_id,
                     now=now,
                 )
+            current_case = self._cooperation_case_locked(case_id)
             result = self._update_cooperation_case_status_locked(
                 case_id,
                 "completed",
                 note=note,
-                expected_updated_at=None,
+                expected_updated_at=(
+                    current_case["updated_at"] if current_case else None
+                ),
                 actor_user_id=actor_user_id,
                 claim_user_id=actor_user_id,
             )

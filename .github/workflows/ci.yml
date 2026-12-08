@@ -33,5 +33,6 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm audit --omit=dev
+      - run: npm audit --audit-level=moderate
       - run: npm test
       - run: npm run build

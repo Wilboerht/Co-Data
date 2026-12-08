@@ -75,6 +75,12 @@ export function safeHttpUrl(value: string | null | undefined): string | undefine
   }
 }
 
+export function safeSameOriginUrl(value: string | null | undefined): string | undefined {
+  const text = String(value || "").trim();
+  if (text.startsWith("/") && !text.startsWith("//")) return text;
+  return safeHttpUrl(text);
+}
+
 export function assumeHttpUrl(value: string | null | undefined): string | undefined {
   const text = String(value || "").trim();
   if (!text) return undefined;

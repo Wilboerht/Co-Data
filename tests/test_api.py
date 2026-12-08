@@ -364,7 +364,7 @@ class ApiTests(unittest.TestCase):
 
         rounds = self.client.get("/api/rounds").json()
         self.assertTrue(rounds)
-        self.assertFalse(all(item["name"] == "" for item in rounds))
+        self.assertTrue(all(item["name"] == "" for item in rounds))
         for item in rounds:
             for field in (
                 "keywords",
@@ -374,35 +374,35 @@ class ApiTests(unittest.TestCase):
                 "pages",
                 "max_creators",
             ):
-                self.assertIn(field, item)
+                self.assertNotIn(field, item)
         self.assertEqual(self.client.get("/api/balance").status_code, 403)
         self.assertIsNone(self.client.get("/api/jobs/latest").json())
         self.assertIsNone(self.client.get("/api/jobs/active").json())
         self.assertIsNone(self.client.get(f"/api/rounds/{self.round_id}/job").json())
 
         creators = self.client.get("/api/creators").json()
-        self.assertTrue(creators["items"][0]["round_name"])
-        self.assertTrue(creators["items"][0]["data_round"])
+        self.assertEqual(creators["items"][0]["round_name"], "")
+        self.assertEqual(creators["items"][0]["data_round"], "")
         detail = self.client.get(f"/api/rounds/{self.round_id}/creators/xhs/u1").json()
-        self.assertTrue(detail["round_name"])
-        self.assertTrue(detail["data_round"])
+        self.assertEqual(detail["round_name"], "")
+        self.assertEqual(detail["data_round"], "")
 
         lead = self.client.get(f"/api/leads/{lead_id}").json()
-        self.assertTrue(lead["source_round_name"])
+        self.assertEqual(lead["source_round_name"], "")
         self.assertTrue(lead["rounds"])
-        self.assertTrue(lead["rounds"][0]["round_name"])
+        self.assertEqual(lead["rounds"][0]["round_name"], "")
         listed = self.client.get("/api/leads").json()
-        self.assertTrue(listed["items"][0]["source_round_name"])
+        self.assertEqual(listed["items"][0]["source_round_name"], "")
 
         dashboard = self.client.get(f"/api/dashboard?round_id={self.round_id}").json()
-        self.assertIsNotNone(dashboard["round"])
-        self.assertIn("cost", dashboard["metrics"])
-        self.assertGreater(dashboard["counts"]["rounds"], 0)
+        self.assertIsNone(dashboard["round"])
+        self.assertNotIn("cost", dashboard["metrics"])
+        self.assertEqual(dashboard["counts"]["rounds"], 0)
         viewer_settings = self.client.get("/api/settings").json()
-        self.assertTrue(viewer_settings["platforms"])
-        self.assertTrue(viewer_settings["providers"])
+        self.assertFalse(viewer_settings["platforms"])
+        self.assertFalse(viewer_settings["providers"])
         self.assertEqual(self.client.get("/api/keywords").status_code, 403)
-        self.assertTrue(self.client.get("/api/leads/facets").json()["rounds"])
+        self.assertFalse(self.client.get("/api/leads/facets").json()["rounds"])
 
         self.assertEqual(self.client.get(f"/api/rounds/{self.round_id}/calls").status_code, 403)
         self.assertEqual(self.client.get(f"/api/rounds/{self.round_id}/log").status_code, 403)

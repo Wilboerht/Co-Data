@@ -71,10 +71,12 @@ _ROUND_NAMES_VISIBLE: ContextVar[bool] = ContextVar(
 
 
 def _round_names_visible() -> bool:
-    return True
+    return _ROUND_NAMES_VISIBLE.get()
 
 
 def _set_round_names_visibility(user: dict[str, Any] | None) -> None:
-    return None
+    _ROUND_NAMES_VISIBLE.set(
+        bool(user and (user.get("role") == "admin" or user.get("can_collect")))
+    )
 
 __all__ = [name for name in globals() if not name.startswith("__")]

@@ -54,6 +54,7 @@ export function NewRoundPage() {
   const [maxCreators, setMaxCreators] = useState<number | null>(20);
   const [platform, setPlatform] = useState("xhs");
   const [provider, setProvider] = useState("dataflow");
+  const [providerTouched, setProviderTouched] = useState(false);
   const [providerFallback, setProviderFallback] = useState(true);
   const [collectionMode, setCollectionMode] = useState<"pages" | "target_new">("target_new");
   const [roundName, setRoundName] = useState("");
@@ -73,6 +74,11 @@ export function NewRoundPage() {
   );
 
   useUnsavedGuard(hasUnsavedChanges && !creating, "采集参数尚未提交，确定离开当前页面？");
+
+  useEffect(() => {
+    if (!settings || providerTouched) return;
+    setProvider(defaultProviderFor(platform));
+  }, [settings, platform, providerTouched]);
 
   useEffect(() => {
     if (roundId === null && rounds.length > 0) {
@@ -314,6 +320,7 @@ export function NewRoundPage() {
                   value={platform}
                   onValueChange={(value) => {
                     setPlatform(value);
+                    setProviderTouched(false);
                     setProvider(defaultProviderFor(value));
                   }}
                 >
@@ -331,7 +338,13 @@ export function NewRoundPage() {
               </div>
               <div className="space-y-2">
                 <Label>采集服务商</Label>
-                <Select value={provider} onValueChange={setProvider}>
+                <Select
+                  value={provider}
+                  onValueChange={(value) => {
+                    setProviderTouched(true);
+                    setProvider(value);
+                  }}
+                >
                   <SelectTrigger className="w-full" aria-label="采集服务商">
                     <SelectValue placeholder="选择服务商" />
                   </SelectTrigger>

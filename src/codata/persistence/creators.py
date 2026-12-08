@@ -311,6 +311,9 @@ class CreatorsMixin:
                 or old.get("cooperation_platform"),
                 "raw_title": new.get("raw_title") or old.get("raw_title"),
                 "created_at": old.get("created_at") or new.get("created_at"),
+                "target_new": int(
+                    bool(old.get("target_new")) or bool(new.get("target_new"))
+                ),
                 "updated_at": now,
             }
             assignments = ", ".join(f"{key} = ?" for key in values)

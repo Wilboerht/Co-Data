@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api, downloadFile } from "@/shared/api";
 import { useAuth } from "@/shared/auth-context";
 import { useUnsavedGuard } from "@/shared/use-unsaved-guard";
-import { fmtDateOnly, fmtDateTime, safeHttpUrl } from "@/shared/format";
+import { fmtDateOnly, fmtDateTime, safeHttpUrl, safeSameOriginUrl } from "@/shared/format";
 import type {
   CooperationCase,
   CooperationCaseDetail,
@@ -893,9 +893,9 @@ function CaseDetail({
                   className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background px-2 py-1.5 text-xs"
                 >
                   <div className="min-w-0">
-                    {safeHttpUrl(attachment.download_url) ? (
+                    {safeSameOriginUrl(attachment.download_url) ? (
                       <a
-                        href={safeHttpUrl(attachment.download_url)}
+                        href={safeSameOriginUrl(attachment.download_url)}
                         className="inline-flex max-w-full items-center gap-1 font-medium underline underline-offset-4"
                       >
                         <span className="truncate">{attachment.original_name}</span>

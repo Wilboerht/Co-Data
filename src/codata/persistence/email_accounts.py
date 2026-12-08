@@ -1,6 +1,8 @@
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo
+
 from .common import *  # noqa: F401,F403
 
 
@@ -461,9 +463,12 @@ class EmailAccountsMixin:
             row = self._conn.execute(
                 """
                 SELECT r.*, c.auto_mark_contacted, c.name AS campaign_name,
-                       c.created_by AS campaign_created_by
+                       c.created_by AS campaign_created_by,
+                       c.timezone AS campaign_timezone,
+                       a.timezone AS account_timezone
                 FROM email_recipients r
                 JOIN email_campaigns c ON c.id = r.campaign_id
+                JOIN email_accounts a ON a.id = c.account_id
                 WHERE r.id = ?
                 """,
                 (int(recipient_id),),
@@ -476,6 +481,22 @@ class EmailAccountsMixin:
             ):
                 raise ValueError("只有发送结果未知的邮件可以确认")
             if delivered:
+                try:
+                    account_tz = ZoneInfo(
+                        str(
+                            row["account_timezone"]
+                            or row["campaign_timezone"]
+                            or "Asia/Shanghai"
+                        )
+                    )
+                except Exception:
+                    account_tz = timezone.utc
+                sent_date = (
+                    datetime.fromisoformat(now)
+                    .astimezone(account_tz)
+                    .date()
+                    .isoformat()
+                )
                 self._conn.execute(
                     """
                     UPDATE email_recipients SET status = 'sent', sent_at = ?,
@@ -483,7 +504,7 @@ class EmailAccountsMixin:
                         error_message = '', next_attempt_at = NULL, updated_at = ?
                     WHERE id = ?
                     """,
-                    (now, now[:10], now, int(recipient_id)),
+                    (now, sent_date, now, int(recipient_id)),
                 )
             else:
                 self._conn.execute(

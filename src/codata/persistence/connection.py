@@ -15,22 +15,22 @@ class ConnectionMixin:
         self._db_path = self.root / "codata.sqlite"
         self._open_connection()
         db_key = str(self._db_path.resolve())
-        current_version = int(
-            self._conn.execute("PRAGMA user_version").fetchone()[0]
-        )
-        has_data = bool(
-            self._conn.execute(
-                "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rounds'"
-            ).fetchone()
-        )
-        if (
-            _allow_copy_migration
-            and has_data
-            and current_version < SCHEMA_VERSION
-        ):
-            self._migrate_by_copy(current_version)
-            _SCHEMA_READY.pop(db_key, None)
         with _SCHEMA_LOCK:
+            current_version = int(
+                self._conn.execute("PRAGMA user_version").fetchone()[0]
+            )
+            has_data = bool(
+                self._conn.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'rounds'"
+                ).fetchone()
+            )
+            if (
+                _allow_copy_migration
+                and has_data
+                and current_version < SCHEMA_VERSION
+            ):
+                self._migrate_by_copy(current_version)
+                _SCHEMA_READY.pop(db_key, None)
             state = _SCHEMA_READY.get(db_key)
             if state is None:
                 self._has_fts = False
@@ -810,6 +810,8 @@ class ConnectionMixin:
                     )
 
     def _migrate_email_v30(self, current: int) -> None:
+        if current >= 30:
+            return
         now = utc_now()
         with self._conn:
             self._conn.execute(

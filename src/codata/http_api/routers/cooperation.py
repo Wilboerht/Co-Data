@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from fastapi import APIRouter
 from ..common import (
@@ -52,6 +52,14 @@ from ..common import (
 router = APIRouter()
 
 
+def _visible_case(db: Database, case_id: int) -> dict[str, Any]:
+    detail = db.cooperation_case_detail(int(case_id))
+    case = detail.get("case") if detail else None
+    if not case or not is_visible_platform(case.get("platform")):
+        raise HTTPException(404, "合作记录不存在")
+    return detail
+
+
 @router.get("/api/cooperation-cases/{case_id}")
 def get_cooperation_case(
     case_id: int,
@@ -59,6 +67,7 @@ def get_cooperation_case(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     require_user(http_request)
+    _visible_case(db, case_id)
     return _cooperation_case_payload(db, case_id)
 
 @router.post("/api/cooperation-cases")
@@ -103,6 +112,7 @@ def update_cooperation_case_status(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     actor = require_user(http_request)
+    _visible_case(db, case_id)
     status = _validated_cooperation_status(request.status, allow_empty=False)
     try:
         result = db.update_cooperation_case_status(
@@ -139,6 +149,7 @@ def complete_cooperation_case(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     actor = require_user(http_request)
+    _visible_case(db, case_id)
     works = [_validate_work_payload(item.model_dump()) for item in request.works]
     try:
         result = db.complete_cooperation_case(
@@ -170,6 +181,7 @@ def add_cooperation_case_note(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     actor = require_user(http_request)
+    _visible_case(db, case_id)
     try:
         result = db.add_cooperation_note(
             case_id, request.note, actor_user_id=int(actor["id"])
@@ -195,6 +207,7 @@ def update_cooperation_case_summary(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     actor = require_user(http_request)
+    _visible_case(db, case_id)
     try:
         result = db.update_cooperation_case_summary(
             case_id,
@@ -216,6 +229,7 @@ def correct_cooperation_case_status(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     actor = require_admin(http_request)
+    _visible_case(db, case_id)
     status = _validated_cooperation_status(request.status, allow_empty=False)
     try:
         result = db.correct_cooperation_status(
@@ -248,6 +262,7 @@ def download_cooperation_attachment(
     row = db.get_cooperation_attachment(attachment_id)
     if not row or row.get("deleted_at"):
         raise HTTPException(404, "附件不存在")
+    _visible_case(db, int(row["case_id"]))
     path = (settings.output_dir / str(row["storage_key"])).resolve()
     root = settings.output_dir.resolve()
     if not path.is_relative_to(root) or not path.is_file():
@@ -277,6 +292,7 @@ def delete_cooperation_attachment(
     row = db.get_cooperation_attachment(attachment_id)
     if not row or row.get("deleted_at"):
         raise HTTPException(404, "附件不存在")
+    _visible_case(db, int(row["case_id"]))
     if actor.get("role") != "admin" and int(row.get("uploaded_by") or 0) != int(actor["id"]):
         raise HTTPException(403, "只能删除自己上传的附件")
     try:
@@ -321,6 +337,7 @@ def add_cooperation_work(
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
     actor = require_user(http_request)
+    _visible_case(db, case_id)
     work = _validate_work_payload(request.model_dump())
     try:
         result = db.add_cooperation_work(
@@ -351,6 +368,7 @@ def update_cooperation_work(
     existing = db.get_cooperation_work(work_id)
     if not existing:
         raise HTTPException(404, "作品不存在")
+    _visible_case(db, int(existing["case_id"]))
     work = _validate_work_payload(request.model_dump())
     try:
         result = db.update_cooperation_work(
@@ -380,6 +398,7 @@ def delete_cooperation_work(
     existing = db.get_cooperation_work(work_id)
     if not existing:
         raise HTTPException(404, "作品不存在")
+    _visible_case(db, int(existing["case_id"]))
     result = db.delete_cooperation_work(
         work_id, actor_user_id=int(actor["id"])
     )
@@ -402,6 +421,7 @@ def export_cooperation_case(
     db: Database = Depends(get_db),
 ) -> FileResponse:
     actor = require_user(http_request)
+    _visible_case(db, case_id)
     payload = _cooperation_case_payload(db, case_id)
     temp = tempfile.NamedTemporaryFile(delete=False, suffix=".zip")
     temp_path = Path(temp.name)
@@ -461,8 +481,7 @@ def delete_cooperation_case(
 ) -> dict[str, Any]:
     if not payload.confirm:
         raise HTTPException(400, "请确认删除该合作记录")
-    if not db.cooperation_case_detail(int(case_id)):
-        raise HTTPException(404, "合作记录不存在")
+    _visible_case(db, case_id)
     backup = db.backup(f"cooperation-case-{case_id}-delete")
     try:
         result = db.delete_cooperation_case(int(case_id))
@@ -613,7 +632,7 @@ def batch_update_cooperation(
 
 
 @router.post("/api/cooperation-cases/{case_id}/attachments")
-async def upload_cooperation_attachment(
+def upload_cooperation_attachment(
     case_id: int,
     http_request: Request,
     file: UploadFile = File(...),
@@ -626,6 +645,7 @@ async def upload_cooperation_attachment(
         raise HTTPException(400, "无效的附件分类")
     if len(description) > 500:
         raise HTTPException(400, "附件说明过长")
+    _visible_case(db, case_id)
     detail = db.cooperation_case_detail(int(case_id))
     if not detail:
         raise HTTPException(404, "合作记录不存在")
@@ -653,7 +673,7 @@ async def upload_cooperation_attachment(
     try:
         with temp_path.open("wb") as target:
             while True:
-                chunk = await file.read(1024 * 1024)
+                chunk = file.file.read(1024 * 1024)
                 if not chunk:
                     break
                 size += len(chunk)

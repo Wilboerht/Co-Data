@@ -20,7 +20,7 @@ from .email_templates import creator_context, render_template
 from .platform_scope import platform_scope
 
 TICK_SECONDS = 5
-WORKER_STALE_SECONDS = 60
+WORKER_STALE_SECONDS = 120
 MAX_ATTEMPTS = 3
 STUCK_MINUTES = 10
 RETRY_BACKOFF_SECONDS = (60, 300, 900)

@@ -18,6 +18,7 @@ import { toast } from "sonner";
 import { api } from "@/shared/api";
 import { useAuth } from "@/shared/auth-context";
 import { fmtDateTime, fmtNumber } from "@/shared/format";
+import { useUnsavedGuard } from "@/shared/use-unsaved-guard";
 import type {
   EmailAccount,
   EmailAccountInput,
@@ -380,6 +381,7 @@ function SuppressionSection() {
 export function EmailPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
+  const canCollect = isAdmin || Boolean(user?.can_collect);
   const queryClient = useQueryClient();
 
   const [tab, setTab] = useState<"outbox" | "accounts" | "templates">("outbox");
@@ -395,6 +397,7 @@ export function EmailPage() {
   const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
   const [showAccountPassword, setShowAccountPassword] = useState(false);
   const [testRecipient, setTestRecipient] = useState("");
+  const [accountDirty, setAccountDirty] = useState(false);
 
   const [search, setSearch] = useState("");
   const [searchInput, setSearchInput] = useState("");
@@ -443,7 +446,7 @@ export function EmailPage() {
   const roundsQuery = useQuery({
     queryKey: ["rounds", false],
     queryFn: () => api.getRounds(false),
-    enabled: tab === "outbox" && Boolean(user?.can_collect),
+    enabled: tab === "outbox" && canCollect,
   });
   const outboxQuery = useQuery({
     queryKey: [
@@ -537,6 +540,7 @@ export function EmailPage() {
     setAccountWeekdayMode("workdays");
     setShowAccountPassword(false);
     setTestRecipient("");
+    setAccountDirty(false);
     setAccountDialogOpen(true);
   };
 
@@ -573,6 +577,7 @@ export function EmailPage() {
     setAccountWeekdayMode(weekdayPreset(account.weekdays));
     setShowAccountPassword(false);
     setTestRecipient("");
+    setAccountDirty(false);
     setAccountDialogOpen(true);
   };
 
@@ -587,6 +592,7 @@ export function EmailPage() {
     onSuccess: async (saved, variables) => {
       const wasEditing = Boolean(editingAccount);
       const shouldTest = variables?.testAfterSave === true;
+      setAccountDirty(false);
       setEditingAccount(saved);
       await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
       await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
@@ -870,8 +876,25 @@ export function EmailPage() {
   };
 
   const updateAccountForm = (patch: Partial<EmailAccountInput>) => {
+    setAccountDirty(true);
     setAccountForm((current) => ({ ...current, ...patch }));
   };
+
+  const closeAccountDialog = () => {
+    if (
+      accountDirty &&
+      !window.confirm("发件账号修改尚未保存，确定关闭？")
+    ) {
+      return;
+    }
+    setAccountDirty(false);
+    setAccountDialogOpen(false);
+  };
+
+  useUnsavedGuard(
+    accountDialogOpen && accountDirty && !accountMutation.isPending,
+    "发件账号修改尚未保存，确定离开当前页面？",
+  );
 
   const accountFormIncomplete =
     !accountForm.from_email ||
@@ -1200,7 +1223,7 @@ export function EmailPage() {
           >
             <div
               className={
-                user?.can_collect
+                canCollect
                   ? "grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_repeat(4,minmax(0,1fr))]"
                   : "grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,2fr)_repeat(3,minmax(0,1fr))]"
               }
@@ -1263,7 +1286,7 @@ export function EmailPage() {
                   </SelectContent>
                 </Select>
               </div>
-              {user?.can_collect ? (
+              {canCollect ? (
                 <div className="space-y-2">
                   <Label htmlFor="outbox-round">轮次</Label>
                   <Select
@@ -1656,7 +1679,13 @@ export function EmailPage() {
         </TabsContent>
       </Tabs>
 
-      <Dialog open={accountDialogOpen} onOpenChange={setAccountDialogOpen}>
+      <Dialog
+        open={accountDialogOpen}
+        onOpenChange={(open) => {
+          if (open) setAccountDialogOpen(true);
+          else closeAccountDialog();
+        }}
+      >
         <DialogContent className="grid max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-3xl">
           <DialogHeader className="space-y-1.5 border-b px-5 pt-5 pr-12 pb-3">
             <DialogTitle>
@@ -1942,7 +1971,10 @@ export function EmailPage() {
                       id="account-test-recipient"
                       type="email"
                       value={testRecipient}
-                      onChange={(event) => setTestRecipient(event.target.value)}
+                      onChange={(event) => {
+                        setTestRecipient(event.target.value);
+                        setAccountDirty(true);
+                      }}
                       placeholder="name@example.com"
                     />
                     {editingAccount ? (
@@ -2155,7 +2187,7 @@ export function EmailPage() {
             <p className="mr-auto hidden text-xs text-muted-foreground sm:block">
               密码或客户端密钥只保存加密结果，保存后无法查看原文。
             </p>
-            <Button variant="outline" onClick={() => setAccountDialogOpen(false)}>
+            <Button variant="outline" onClick={closeAccountDialog}>
               取消
             </Button>
             {!editingAccount ? (

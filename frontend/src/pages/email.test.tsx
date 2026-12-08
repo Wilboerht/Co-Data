@@ -1,10 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { vi } from "vitest";
 import { EmailPage } from "./email";
 import { api } from "@/shared/api";
-import type { EmailAccount, EmailOutboxItem, EmailTemplateRecord } from "@/shared/types";
+import { TooltipProvider } from "@/components/ui/tooltip";
+import type { EmailAccount, EmailOutboxItem, EmailSignature, EmailTemplateRecord } from "@/shared/types";
 
 const account = {
   id: 1,
@@ -59,6 +61,24 @@ const template = {
 } satisfies EmailTemplateRecord;
 
 let outboxItems: EmailOutboxItem[] = [];
+let currentUser = { id: 2, role: "member", can_collect: true, can_send_email: true };
+
+const signature = {
+  enabled: true,
+  brand_name: "Moidas",
+  tagline: "",
+  website: "",
+  contact_email: "",
+  contact_phone: "",
+  contact_wechat: "",
+  address: "",
+  footer_text: "",
+  accent_color: "#1c1917",
+  logo_url: "",
+  logo_content_type: "",
+  updated_at: "2026-01-01",
+  can_manage: true,
+} satisfies EmailSignature;
 
 vi.mock("@/shared/api", () => ({
   api: {
@@ -73,13 +93,12 @@ vi.mock("@/shared/api", () => ({
     createEmailAccount: vi.fn(),
     updateEmailAccount: vi.fn(),
     testEmailAccount: vi.fn(),
+    getEmailSignature: vi.fn(),
   },
 }));
 
 vi.mock("@/shared/auth-context", () => ({
-  useAuth: () => ({
-    user: { id: 2, role: "member", can_collect: true, can_send_email: true },
-  }),
+  useAuth: () => ({ user: currentUser }),
 }));
 
 function outboxItem(id: number, canManage: boolean): EmailOutboxItem {
@@ -123,13 +142,18 @@ function renderPage() {
   });
   return render(
     <QueryClientProvider client={queryClient}>
-      <EmailPage />
+      <TooltipProvider>
+        <RouterProvider
+          router={createMemoryRouter([{ path: "*", element: <EmailPage /> }])}
+        />
+      </TooltipProvider>
     </QueryClientProvider>,
   );
 }
 
 describe("EmailPage", () => {
   beforeEach(() => {
+    currentUser = { id: 2, role: "member", can_collect: true, can_send_email: true };
     outboxItems = [];
     vi.mocked(api.getEmailAccounts).mockResolvedValue({ items: [account] });
     vi.mocked(api.getSettings).mockResolvedValue({ platforms: [] } as never);
@@ -151,6 +175,7 @@ describe("EmailPage", () => {
       ok: true,
       sent_test: true,
     });
+    vi.mocked(api.getEmailSignature).mockResolvedValue(signature);
   });
 
   it("edits Reply-To and shows Microsoft OAuth settings", async () => {
@@ -200,6 +225,75 @@ describe("EmailPage", () => {
       expect(api.testEmailAccount).toHaveBeenCalledWith(1, "owner@example.com");
     });
   }, 15000);
+
+  it("asks before closing an account dialog with unsaved changes", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm")
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    try {
+      renderPage();
+      await user.click(await screen.findByRole("tab", { name: "发件账号" }));
+      await user.click(await screen.findByRole("button", { name: "编辑发件设置" }));
+      const replyTo = await screen.findByLabelText("回复邮箱（可选）");
+      await user.clear(replyTo);
+      await user.type(replyTo, "changed@example.com");
+
+      await user.click(screen.getByRole("button", { name: "取消" }));
+      expect(confirm).toHaveBeenCalledWith("发件账号修改尚未保存，确定关闭？");
+      expect(screen.getByLabelText("回复邮箱（可选）")).toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "取消" }));
+      expect(screen.queryByLabelText("回复邮箱（可选）")).not.toBeInTheDocument();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it("asks before closing an unsaved email template", async () => {
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm")
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    try {
+      renderPage();
+      await user.click(await screen.findByRole("tab", { name: "邮件模板" }));
+      await user.click(await screen.findByRole("button", { name: "新建模板" }));
+      await user.type(await screen.findByLabelText("主题"), "未保存主题");
+
+      await user.click(screen.getByRole("button", { name: "取消" }));
+      expect(screen.getByLabelText("主题")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "取消" }));
+      expect(screen.queryByLabelText("主题")).not.toBeInTheDocument();
+      expect(confirm).toHaveBeenCalledTimes(2);
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it("asks before closing an unsaved company signature", async () => {
+    currentUser = { id: 1, role: "admin", can_collect: true, can_send_email: true };
+    const user = userEvent.setup();
+    const confirm = vi.spyOn(window, "confirm")
+      .mockReturnValueOnce(false)
+      .mockReturnValueOnce(true);
+    try {
+      renderPage();
+      await user.click(await screen.findByRole("tab", { name: "邮件模板" }));
+      await user.click(await screen.findByRole("button", { name: "编辑签名" }));
+      const brand = await screen.findByLabelText("品牌名");
+      await user.clear(brand);
+      await user.type(brand, "新品牌");
+
+      await user.click(screen.getByRole("button", { name: "取消" }));
+      expect(screen.getByLabelText("品牌名")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "取消" }));
+      expect(screen.queryByLabelText("品牌名")).not.toBeInTheDocument();
+      expect(confirm).toHaveBeenCalledTimes(2);
+    } finally {
+      confirm.mockRestore();
+    }
+  });
 
   it("only shows outbox actions for records the member can manage", async () => {
     outboxItems = [outboxItem(1, true), outboxItem(2, false)];

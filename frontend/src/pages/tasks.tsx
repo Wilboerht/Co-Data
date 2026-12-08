@@ -247,6 +247,7 @@ export function TasksPage() {
                       <Link
                         to={`/tasks/${item.id}`}
                         className="block truncate underline-offset-4 hover:underline"
+                        onClick={(event) => event.stopPropagation()}
                       >
                         {item.name}
                       </Link>

@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 import tempfile
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from codata.config import Settings
 from codata.db import Database
 from codata.pipeline import JobCancelled, Pipeline
+from codata.providers import BalanceResponse, Provider, SearchResponse
 from helpers import search_item, search_payload, user_payload
 
 
@@ -42,6 +44,59 @@ class FakeAPI:
     def xhs_user(self, user_id: str):
         self.user_calls.append(user_id)
         return self.users[user_id]
+
+
+class StubProvider(Provider):
+    supports_profile_by_id = True
+    search_cost_tokens = 1
+    user_cost_tokens = 1
+
+    def __init__(
+        self,
+        provider_id: str,
+        *,
+        fail_balance: bool = False,
+        items: list[dict] | None = None,
+        resolved_ids: dict[str, str] | None = None,
+    ) -> None:
+        self.provider_id = provider_id
+        self.label = provider_id
+        self.fail_balance = fail_balance
+        self.items = items or []
+        self.resolved_ids = resolved_ids or {}
+        self.balance_calls = 0
+        self.user_calls: list[str] = []
+
+    def balance(self) -> BalanceResponse:
+        self.balance_calls += 1
+        if self.fail_balance:
+            raise RuntimeError("balance unavailable")
+        return BalanceResponse(Decimal(1000), "token", 1000, "ok")
+
+    def search(self, keyword: str, page: int, state: dict[str, str]) -> SearchResponse:
+        return SearchResponse(
+            payload={"code": 0}, items=self.items, state={}, has_more=False
+        )
+
+    def normalize_search(self, item: dict) -> tuple[dict, dict]:
+        return dict(item["note"]), dict(item["author"])
+
+    def user_by_id(self, user_id: str) -> dict:
+        self.user_calls.append(user_id)
+        return {"code": 0, "user_id": user_id}
+
+    def normalize_user(self, payload: dict, user_id: str) -> dict:
+        return {
+            "platform": "douyin",
+            "user_id": self.resolved_ids.get(user_id, user_id),
+            "nickname": user_id,
+            "fans": 100,
+            "posted": 1,
+            "liked": 1,
+        }
+
+    def close(self) -> None:
+        return None
 
 
 class PipelineTests(unittest.TestCase):
@@ -341,6 +396,107 @@ class PipelineTests(unittest.TestCase):
                 )
         self.assertEqual(self.db.get_job(job_id)["cost"], 190)
         self.assertEqual(self.db.get_round(round_id)["cost_tokens"], 190)
+
+
+    def test_explicit_provider_falls_back_when_preflight_fails(self) -> None:
+        round_id = self.db.create_round(
+            ["咖啡"], platform="douyin", provider="primary", max_creators=1
+        )
+        primary = StubProvider("primary", fail_balance=True)
+        fallback = StubProvider("fallback")
+        pipeline = Pipeline(self.settings, self.db)
+        pipeline._provider_candidates = lambda _platform, _requested: [
+            primary,
+            fallback,
+        ]
+
+        summary = pipeline.run_round(round_id)
+
+        self.assertEqual(primary.balance_calls, 1)
+        self.assertEqual(fallback.balance_calls, 1)
+        self.assertEqual(summary["provider"], "fallback")
+        self.assertEqual(self.db.latest_job(round_id)["status"], "done")
+
+    def test_target_new_uses_canonical_ids_after_remapping(self) -> None:
+        old_round = self.db.create_round(["旧数据"], platform="douyin")
+        self.db.upsert_creator(
+            {
+                "platform": "douyin",
+                "user_id": "resolved-existing",
+                "nickname": "已有达人",
+                "fans": 100,
+                "posted": 1,
+                "liked": 1,
+            }
+        )
+        self.db.add_creator_round(old_round, "douyin", "resolved-existing")
+        items = [
+            {
+                "note": {
+                    "platform": "douyin",
+                    "note_id": "note-existing",
+                    "author_id": "123456",
+                },
+                "author": {"platform": "douyin", "user_id": "123456"},
+            },
+            {
+                "note": {
+                    "platform": "douyin",
+                    "note_id": "note-new",
+                    "author_id": "654321",
+                },
+                "author": {"platform": "douyin", "user_id": "654321"},
+            },
+        ]
+        provider = StubProvider(
+            "douyin-provider",
+            items=items,
+            resolved_ids={"123456": "resolved-existing"},
+        )
+        round_id = self.db.create_round(
+            ["新数据"],
+            platform="douyin",
+            provider="douyin-provider",
+            max_creators=1,
+            collection_mode="target_new",
+        )
+        pipeline = Pipeline(self.settings, self.db)
+        pipeline._provider_candidates = lambda _platform, _requested: [provider]
+
+        summary = pipeline.run_round(round_id)
+
+        self.assertEqual(provider.user_calls, ["123456", "654321"])
+        self.assertTrue(summary["target_reached"])
+        self.assertEqual(summary["target_enriched"], 1)
+        self.assertEqual(summary["enriched"], 2)
+        self.assertEqual(self.db.target_new_count(round_id), 1)
+        rows = {
+            row["user_id"]: row
+            for row in self.db._conn.execute(
+                "SELECT user_id, target_new FROM creator_rounds WHERE round_id = ?",
+                (round_id,),
+            ).fetchall()
+        }
+        self.assertEqual(rows["resolved-existing"]["target_new"], 0)
+        self.assertEqual(rows["654321"]["target_new"], 1)
+
+    def test_remap_preserves_target_new_marker(self) -> None:
+        round_id = self.db.create_round(
+            ["目标"], platform="douyin", collection_mode="target_new", max_creators=1
+        )
+        self.db.add_creator_round(round_id, "douyin", "old-id")
+        self.db.add_creator_round(round_id, "douyin", "new-id")
+        self.db.mark_target_new_creators(round_id, "douyin", ["old-id"])
+
+        self.db.remap_note_authors("douyin", "old-id", "new-id")
+
+        rows = self.db._conn.execute(
+            "SELECT user_id, target_new FROM creator_rounds WHERE round_id = ?",
+            (round_id,),
+        ).fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["user_id"], "new-id")
+        self.assertEqual(rows[0]["target_new"], 1)
 
 
 if __name__ == "__main__":

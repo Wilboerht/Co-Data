@@ -224,5 +224,5 @@ JOB_FIELDS = {
 }
 REVIEW_FIELDS = {"status", "match_direction", "tags_manual", "remark"}
 
-_SCHEMA_LOCK = threading.Lock()
+_SCHEMA_LOCK = threading.RLock()
 _SCHEMA_READY: dict[str, tuple[bool, bool]] = {}

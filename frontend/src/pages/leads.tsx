@@ -121,6 +121,7 @@ export function LeadsPage() {
   const platforms = meta?.platforms ?? [];
   const lastUrlRef = useRef(canonicalSearch(params));
   const syncingFromUrlRef = useRef(false);
+  const filtersInitializedRef = useRef(false);
 
   useEffect(() => {
     const serialized = canonicalSearch(params);
@@ -169,6 +170,10 @@ export function LeadsPage() {
   if (selectedLeadId !== null) currentParams.set("lead", String(selectedLeadId));
 
   useEffect(() => {
+    if (!filtersInitializedRef.current) {
+      filtersInitializedRef.current = true;
+      return;
+    }
     if (syncingFromUrlRef.current) return;
     if (canonicalSearch(currentParams) === lastUrlRef.current) return;
     setPage(1);

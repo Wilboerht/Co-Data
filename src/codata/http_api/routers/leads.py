@@ -128,6 +128,8 @@ def create_lead(
         source_round = db.get_round(payload.source_round_id)
         if not source_round or not is_visible_platform(source_round.get("platform")):
             raise HTTPException(400, "来源轮次不存在")
+        if str(source_round.get("platform") or "") != platform_value:
+            raise HTTPException(400, "来源轮次平台与线索平台不一致")
     _validate_owner(db, payload.owner_user_id)
     _check_owner_change(actor, payload.owner_user_id)
     owner_id = payload.owner_user_id if payload.owner_user_id is not None else actor["id"]
@@ -200,6 +202,8 @@ def create_leads_bulk(
                 source_round = db.get_round(item.source_round_id)
                 if not source_round or not is_visible_platform(source_round.get("platform")):
                     raise ValueError("来源轮次不存在")
+                if str(source_round.get("platform") or "") != item_platform:
+                    raise ValueError("来源轮次平台与线索平台不一致")
             _validate_owner(db, item.owner_user_id)
             _check_owner_change(actor, item.owner_user_id)
             lead_id, is_new, is_revived = db.create_lead_dedup(
@@ -291,6 +295,9 @@ def update_lead(
         source_round = db.get_round(int(changes["source_round_id"]))
         if not source_round or not is_visible_platform(source_round.get("platform")):
             raise HTTPException(400, "来源轮次不存在")
+        target_platform = str(changes.get("platform", lead.get("platform")) or "").strip().lower()
+        if str(source_round.get("platform") or "") != target_platform:
+            raise HTTPException(400, "来源轮次平台与线索平台不一致")
     if "owner_user_id" in changes:
         _validate_owner(db, changes["owner_user_id"])
         _check_owner_change(actor, changes["owner_user_id"])

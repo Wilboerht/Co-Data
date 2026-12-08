@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { api } from "@/shared/api";
 import { useAuth } from "@/shared/auth-context";
 import { fmtDateTime } from "@/shared/format";
+import { useUnsavedGuard } from "@/shared/use-unsaved-guard";
 import type {
   EmailTemplateRecord,
   EmailTemplateRecordInput,
@@ -66,7 +67,14 @@ export function EmailTemplatesPanel() {
   const isAdmin = user?.role === "admin";
   const queryClient = useQueryClient();
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorDirty, setEditorDirty] = useState(false);
   const [editing, setEditing] = useState<EmailTemplateRecord | null>(null);
+
+  const closeEditor = () => {
+    if (editorDirty && !window.confirm("邮件模板修改尚未保存，确定关闭？")) return;
+    setEditorDirty(false);
+    setEditorOpen(false);
+  };
 
   const query = useQuery({
     queryKey: ["email-templates"],
@@ -96,10 +104,12 @@ export function EmailTemplatesPanel() {
   const items = query.data?.items ?? [];
   const openCreate = () => {
     setEditing(null);
+    setEditorDirty(false);
     setEditorOpen(true);
   };
   const openEdit = (item: EmailTemplateRecord) => {
     setEditing(item);
+    setEditorDirty(false);
     setEditorOpen(true);
   };
 
@@ -230,7 +240,13 @@ export function EmailTemplatesPanel() {
         )}
       </Section>
 
-      <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
+      <Dialog
+        open={editorOpen}
+        onOpenChange={(open) => {
+          if (open) setEditorOpen(true);
+          else closeEditor();
+        }}
+      >
         <DialogContent className="grid max-h-[88vh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-2xl">
           <DialogHeader className="space-y-1.5 border-b px-5 pt-5 pr-12 pb-3">
             <DialogTitle>{editing ? "编辑邮件模板" : "新建邮件模板"}</DialogTitle>
@@ -242,7 +258,12 @@ export function EmailTemplatesPanel() {
             <TemplateEditor
               initial={editing}
               isAdmin={isAdmin}
-              onClose={() => setEditorOpen(false)}
+              onClose={closeEditor}
+              onSaved={() => {
+                setEditorDirty(false);
+                setEditorOpen(false);
+              }}
+              onDirtyChange={setEditorDirty}
             />
           ) : null}
         </DialogContent>
@@ -255,10 +276,14 @@ function TemplateEditor({
   initial,
   isAdmin,
   onClose,
+  onSaved,
+  onDirtyChange,
 }: {
   initial: EmailTemplateRecord | null;
   isAdmin: boolean;
   onClose: () => void;
+  onSaved: () => void;
+  onDirtyChange: (dirty: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<EmailTemplateRecordInput>(() =>
@@ -278,6 +303,16 @@ function TemplateEditor({
   const [preview, setPreview] = useState<{ subject: string; body: string } | null>(
     null,
   );
+  const dirty =
+    form.name !== (initial?.name ?? "") ||
+    form.subject !== (initial?.subject ?? "") ||
+    form.body !== (initial?.body ?? "") ||
+    form.scope !== (initial?.scope ?? (isAdmin ? "shared" : "personal")) ||
+    form.is_default !== (initial?.is_default ?? false);
+
+  useEffect(() => {
+    onDirtyChange(dirty);
+  }, [dirty, onDirtyChange]);
 
   useEffect(() => {
     setPreview(null);
@@ -296,11 +331,15 @@ function TemplateEditor({
       toast.success(initial ? "模板已保存" : "模板已创建");
       await queryClient.invalidateQueries({ queryKey: ["email-templates"] });
       await queryClient.invalidateQueries({ queryKey: ["email-template"] });
-      onClose();
+      onSaved();
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "保存模板失败"),
   });
+  useUnsavedGuard(
+    dirty && !saveMutation.isPending,
+    "邮件模板修改尚未保存，确定离开当前页面？",
+  );
   const previewMutation = useMutation({
     mutationFn: () =>
       api.previewEmailTemplate({ subject: form.subject, body: form.body }),

@@ -26,6 +26,8 @@ def valid_public_url(value: str) -> bool:
         return False
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         return False
+    if parsed.query or parsed.fragment:
+        return False
     if parsed.username or parsed.password:
         return False
     host = str(parsed.hostname or "").strip().lower()

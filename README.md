@@ -52,7 +52,7 @@ Supported providers include DataFlow, Rnote, EveryInfra, TikHub, JustOneAPI, Soc
 - **TikHub** (`TIKHUB_API_KEY`): fallback provider and the recommended short-link resolver; Douyin search is billed at $0.01/request and most profile/web endpoints at about $0.001/request.
 - **JustOneAPI** (`JUSTONEAPI_TOKEN`): another fallback for search, profiles, creator search, and short links; endpoint prices are shown in its dashboard.
 - **DataFlow/Rnote** do not provide Douyin keyword search or profile lookup; DataFlow CLI only covers Douyin video/comments.
-- A round preflights provider balance and falls back across `auto_eligible` providers before starting; once a round is running it does not switch providers automatically. If a provider fails mid-round, rerun the round with TikHub/JustOneAPI or raise `CODATA_PROVIDER_TIMEOUT` for slow EveryInfra searches.
+- A round preflights provider balance and falls back across `auto_eligible` providers before starting. When “fail over provider” is enabled, fatal errors or repeated failures during collection also switch to another ready provider; disable it to keep a manually selected provider fixed. For slow EveryInfra searches, raise `CODATA_PROVIDER_TIMEOUT` or choose TikHub/JustOneAPI.
 - Check configured providers with `uv run codata-admin config-check`, and query balances from the Settings page before starting a Douyin round. `user_search`/`share_link` prices for providers without a public price list (JustOneAPI, SocialDataX, RedFoxHub) are manual configuration; verify them before setting `auto_eligible` to true.
 
 ## Project Structure

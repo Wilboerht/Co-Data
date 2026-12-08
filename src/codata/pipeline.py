@@ -355,7 +355,7 @@ class Pipeline:
             except Exception as exc:
                 last_error = exc
                 candidate.close()
-                if requested not in {"auto", "cheapest", "default"} or index == len(candidates) - 1:
+                if index == len(candidates) - 1:
                     raise
                 continue
             provider = candidate
@@ -577,9 +577,9 @@ class Pipeline:
                             f"updated {remapped} notes"
                         )
                 if target_new is not None:
-                    successful_new_ids.add(str(user_id))
-                    if resolved_user_id:
-                        successful_new_ids.add(resolved_user_id)
+                    canonical_user_id = resolved_user_id or str(user_id)
+                    if canonical_user_id not in existing_creator_ids:
+                        successful_new_ids.add(canonical_user_id)
                 enriched += 1
                 consecutive_failures = 0
                 print(f"[user] {creator.get('nickname') or user_id}: 粉丝 {creator.get('fans')}")
@@ -610,7 +610,7 @@ class Pipeline:
             entry_index += 1
             if (
                 target_new is not None
-                and target_enriched_before + enriched >= target_new
+                and target_enriched_before + len(successful_new_ids) >= target_new
             ):
                 target_reached = True
                 break
@@ -662,7 +662,9 @@ class Pipeline:
         round_cost = self.db.sum_round_cost(round_id)
         job_cost = self.db.sum_job_cost(job_id)
         new_creator_count = len(new_creator_ids)
-        target_enriched_total = target_enriched_before + enriched
+        target_enriched_total = (
+            self.db.target_new_count(round_id) if target_new is not None else 0
+        )
         target_reached = (
             target_new is not None and target_enriched_total >= target_new
         )
