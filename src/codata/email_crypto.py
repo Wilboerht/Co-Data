@@ -51,7 +51,7 @@ def load_key(path: Path | None = None, *, create: bool = False) -> bytes:
         return _read_key(target)
     if not create:
         raise EmailKeyError(
-            f"缺少邮件加密密钥: {target}；先运行 codata-admin email-key --init"
+            f"缺少邮件加密密钥: {target}；首次保存发件账号会自动生成，如已有账号请恢复原密钥文件"
         )
     with _KEY_LOCK:
         if target.is_file():

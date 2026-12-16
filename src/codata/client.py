@@ -169,6 +169,38 @@ def _parse_json(response: httpx.Response) -> Any:
         ) from exc
 
 
+def _response_error_details(response: httpx.Response) -> tuple[str, Any, int | None]:
+    payload: Any = None
+    message = ""
+    code: int | None = None
+    try:
+        payload = response.json()
+    except Exception:
+        payload = None
+    if isinstance(payload, dict):
+        error = payload.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or error.get("reason") or "")
+            raw_code = error.get("code")
+        else:
+            message = str(error or "")
+            raw_code = payload.get("code")
+        message = message or str(
+            payload.get("message")
+            or payload.get("msg")
+            or payload.get("detail")
+            or ""
+        )
+        if raw_code is not None:
+            try:
+                code = int(raw_code)
+            except (TypeError, ValueError):
+                code = None
+    elif isinstance(payload, str):
+        message = payload
+    return message, payload, code
+
+
 def _retry_delay(attempt: int, base: float, response: httpx.Response | None = None) -> float:
     retry_after = (response.headers.get("Retry-After") if response is not None else None) or ""
     try:
@@ -350,22 +382,20 @@ class RnoteClient:
                     getattr(self.provider, "allowed_hosts", None) or self.settings.rnote_allowed_hosts,
                     "rnote",
                 )
-                if response.status_code in FATAL_STATUS:
+                if response.status_code in FATAL_STATUS or 400 <= response.status_code < 500:
+                    message, payload, _code = _response_error_details(response)
                     raise RnoteError(
                         response.status_code,
-                        f"服务商拒绝请求: HTTP {response.status_code}",
+                        message or f"服务商拒绝请求: HTTP {response.status_code}",
+                        payload,
                         status=response.status_code,
                     )
                 if response.status_code in RETRYABLE_STATUS:
+                    message, payload, _code = _response_error_details(response)
                     raise RnoteError(
                         response.status_code,
-                        f"服务商暂时不可用: HTTP {response.status_code}",
-                        status=response.status_code,
-                    )
-                if 400 <= response.status_code < 500:
-                    raise RnoteError(
-                        response.status_code,
-                        f"服务商拒绝请求: HTTP {response.status_code}",
+                        message or f"服务商暂时不可用: HTTP {response.status_code}",
+                        payload,
                         status=response.status_code,
                     )
                 response.raise_for_status()
@@ -489,27 +519,24 @@ class JsonProviderClient:
                     self.provider.allowed_hosts,
                     self.provider.id,
                 )
-                if response.status_code in FATAL_STATUS:
+                if response.status_code in FATAL_STATUS or 400 <= response.status_code < 500:
+                    message, payload, error_code = _response_error_details(response)
                     raise ProviderError(
-                        response.status_code,
-                        f"服务商拒绝请求: HTTP {response.status_code}",
+                        error_code or response.status_code,
+                        message or f"服务商拒绝请求: HTTP {response.status_code}",
+                        payload,
                         provider=self.provider.id,
                         status=response.status_code,
                     )
                 if response.status_code in RETRYABLE_STATUS:
+                    message, payload, error_code = _response_error_details(response)
                     raise ProviderError(
-                        response.status_code,
-                        f"服务商暂时不可用: HTTP {response.status_code}",
+                        error_code or response.status_code,
+                        message or f"服务商暂时不可用: HTTP {response.status_code}",
+                        payload,
                         provider=self.provider.id,
                         status=response.status_code,
                         retryable=True,
-                    )
-                if 400 <= response.status_code < 500:
-                    raise ProviderError(
-                        response.status_code,
-                        f"服务商拒绝请求: HTTP {response.status_code}",
-                        provider=self.provider.id,
-                        status=response.status_code,
                     )
                 response.raise_for_status()
                 payload = _parse_json(response)
@@ -532,16 +559,46 @@ class JsonProviderClient:
                     error = payload.get("error")
                     if isinstance(error, dict):
                         message = str(error.get("message") or error.get("reason") or "")
-                    message = message or str(payload.get("message") or payload.get("msg") or error or "")
+                    message = message or str(
+                        payload.get("message")
+                        or payload.get("msg")
+                        or payload.get("detail")
+                        or error
+                        or ""
+                    )
+                numeric_code = int(code) if str(code).lstrip("-").isdigit() else None
+                advertised = (
+                    getattr(self.provider, "adapter", "") == "justoneapi"
+                    and numeric_code in {301, 302, 500}
+                )
+                if advertised and attempt < retries:
+                    last_error = ProviderError(
+                        numeric_code or response.status_code,
+                        message or "服务商返回失败",
+                        payload,
+                        provider=self.provider.id,
+                        status=response.status_code,
+                        retryable=True,
+                    )
+                    delay = _retry_delay(attempt, delay, response)
+                    continue
                 raise ProviderError(
-                    int(code) if str(code).lstrip("-").isdigit() else response.status_code,
+                    numeric_code or response.status_code,
                     message or "服务商返回失败",
                     payload,
                     provider=self.provider.id,
                     status=response.status_code,
                 )
-            self.last_cost += cost
-            self.cost += cost
+            charged = True
+            if getattr(self.provider, "id", "") == "everyinfra" and isinstance(payload, dict):
+                billing = payload.get("billing")
+                if not isinstance(billing, dict) and isinstance(payload.get("data"), dict):
+                    billing = payload["data"].get("billing")
+                if isinstance(billing, dict) and billing.get("charged") is False:
+                    charged = False
+            if charged:
+                self.last_cost += cost
+                self.cost += cost
             return payload
         raise ProviderError(None, f"重试后仍失败: {last_error}", provider=self.provider.id)
 

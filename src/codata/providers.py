@@ -124,12 +124,24 @@ class DataFlowProvider(Provider):
         self.api = DataFlowAPI(self.client)
 
     def search(self, keyword: str, page: int, state: dict[str, str]) -> SearchResponse:
+        params: dict[str, Any] = {"keyword": keyword, "page": page}
+        if state.get("search_id"):
+            params["search_id"] = state["search_id"]
         payload = self.client.get(
             self.search_path,
-            {"keyword": keyword, "page": page},
+            params,
             cost=self.search_cost_tokens,
         )
-        return SearchResponse(payload=payload, items=as_items(payload), state={})
+        next_state: dict[str, str] = {}
+        for candidate in (payload, payload.get("data") if isinstance(payload, dict) else None):
+            if isinstance(candidate, dict):
+                value = candidate.get("search_id") or candidate.get("searchId")
+                if value:
+                    next_state["search_id"] = str(value)
+                    break
+        return SearchResponse(
+            payload=payload, items=as_items(payload), state=next_state
+        )
 
     def user(self, user_id: str, profile_url: str = "") -> Any:
         return self.client.get(
@@ -207,6 +219,7 @@ class LegacyDataFlowProvider(Provider):
 class RnoteProvider(Provider):
     provider_id = "rnote"
     label = "Rnote"
+    supports_user_search = True
 
     def __init__(self, settings: Settings, option: PlatformProviderRuntime, platform: str = "xhs") -> None:
         self.settings = settings
@@ -250,6 +263,38 @@ class RnoteProvider(Provider):
             payload=payload,
             items=as_items(payload),
             state=self._pagination(payload),
+            has_more=self._has_more(payload),
+        )
+
+    @staticmethod
+    def _has_more(payload: Any) -> bool | None:
+        candidates: list[Any] = [payload]
+        if isinstance(payload, dict):
+            data = payload.get("data")
+            candidates.append(data)
+            if isinstance(data, dict):
+                candidates.append(data.get("data"))
+        for item in candidates:
+            if isinstance(item, dict) and "next_page" in item:
+                return bool(item.get("next_page"))
+        return None
+
+    def search_users(
+        self, keyword: str, page: int = 1, state: dict[str, str] | None = None
+    ) -> SearchResponse:
+        state = state or {}
+        payload = self.api.search_users(
+            keyword,
+            page=page,
+            search_id=state.get("search_id"),
+            path=self.user_search_path or "/api/v2/crawler/search/users",
+            cost=self.user_search_cost_tokens,
+        )
+        return SearchResponse(
+            payload=payload,
+            items=as_items(payload),
+            state=self._pagination(payload),
+            has_more=self._has_more(payload),
         )
 
     @staticmethod

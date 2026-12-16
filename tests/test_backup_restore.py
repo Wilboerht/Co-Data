@@ -111,6 +111,47 @@ class BackupRestoreTests(unittest.TestCase):
             runtime_env=self.runtime_env,
         )
 
+    def test_backup_and_restore_email_key(self) -> None:
+        from codata.email_crypto import decrypt_secret, encrypt_secret
+
+        old_key = os.environ.get("CODATA_EMAIL_KEY_FILE")
+        key_path = self.root / "email.key"
+        os.environ["CODATA_EMAIL_KEY_FILE"] = str(key_path)
+        try:
+            token = encrypt_secret("smtp-client-secret")
+            target = self._create_backup()
+            self.assertTrue((target / "email.key").is_file())
+            report = _verify_backup(target)
+            self.assertTrue(report["ok"], report)
+
+            self.db.close()
+            key_path.unlink()
+            try:
+                _restore(
+                    self.settings,
+                    str(target),
+                    check_only=False,
+                    yes=True,
+                    project_root=self.root,
+                    runtime_env=self.runtime_env,
+                )
+                self.assertTrue(key_path.is_file())
+                self.assertEqual(decrypt_secret(token), "smtp-client-secret")
+            finally:
+                self.db = Database(self.data)
+        finally:
+            if old_key is None:
+                os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
+            else:
+                os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
+
+    def test_verify_detects_tampered_email_key(self) -> None:
+        target = self._create_backup()
+        (target / "email.key").write_bytes(b"tampered-key")
+        report = _verify_backup(target)
+        self.assertFalse(report["ok"])
+        self.assertTrue(any("email.key" in item for item in report["errors"]))
+
     def test_verify_detects_missing_file(self) -> None:
         target = self._create_backup()
         (target / "cooperation_attachments" / "1" / "quote.txt").unlink()

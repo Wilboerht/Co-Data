@@ -144,7 +144,10 @@ class EveryInfraProvider(JsonProvider):
     supports_balance = True
     supports_user_search = True
     supports_profile_by_id = True
-    supports_link_extraction = True
+
+    @property
+    def supports_link_extraction(self) -> bool:
+        return self.platform == "douyin"
 
     @property
     def search_page_size(self) -> int:
@@ -169,7 +172,8 @@ class EveryInfraProvider(JsonProvider):
             return SearchResponse(payload={}, items=[], state={}, has_more=False)
         # EveryInfra only enables next_page_token when page_token is present,
         # including an empty string on the first page.
-        params["page_token"] = token or ""
+        if self.platform == "douyin" or token:
+            params["page_token"] = token or ""
         action = "reels_search" if self.platform == "instagram" else "search"
         payload = self._call(action, params, self.search_cost_tokens)
         next_token = _find(payload, ("next_page_token",))
@@ -184,7 +188,23 @@ class EveryInfraProvider(JsonProvider):
         self, keyword: str, page: int = 1, state: dict[str, str] | None = None
     ) -> SearchResponse:
         action = "creator_search" if self.platform == "douyin" else "search_users"
-        payload = self._call(action, {"keyword": keyword}, self.user_search_cost_tokens)
+        params: dict[str, Any] = {"keyword": keyword}
+        if action == "search_users":
+            state = state or {}
+            token = state.get("page_token")
+            if page > 1 and not token:
+                return SearchResponse(payload={}, items=[], state={}, has_more=False)
+            if token:
+                params["page_token"] = token
+            payload = self._call(action, params, self.user_search_cost_tokens)
+            next_token = _find(payload, ("next_page_token",))
+            return SearchResponse(
+                payload=payload,
+                items=_items(payload),
+                state={"page_token": str(next_token)} if next_token else {},
+                has_more=bool(next_token),
+            )
+        payload = self._call(action, params, self.user_search_cost_tokens)
         return SearchResponse(payload=payload, items=_items(payload), state={})
 
     def user(self, user_id: str, profile_url: str = "") -> Any:
@@ -202,7 +222,7 @@ class EveryInfraProvider(JsonProvider):
                 )
             }
         else:
-            params = {"user_id": user_id}
+            params = {"user_id": user_id or profile_url}
         return self._call("profile", params, self.user_cost_tokens)
 
     def user_by_id(self, user_id: str) -> Any:
@@ -211,6 +231,8 @@ class EveryInfraProvider(JsonProvider):
         return self.user(str(user_id))
 
     def resolve_links(self, text: str) -> list[dict[str, Any]]:
+        if self.platform != "douyin":
+            raise ValueError("该平台不支持短链/分享文本解析")
         payload = self._call(
             "resolve_links", {"text": str(text)}, self.share_link_cost_tokens
         )
@@ -242,9 +264,12 @@ class TikHubProvider(JsonProvider):
     adapter = "tikhub"
     supports_balance = True
     supports_user_search = True
-    supports_share_link = True
     supports_share_text_profile = True
     supports_profile_by_id = True
+
+    @property
+    def supports_share_link(self) -> bool:
+        return self.platform == "douyin"
 
     @property
     def search_page_size(self) -> int:
@@ -318,10 +343,16 @@ class TikHubProvider(JsonProvider):
                 cost=self.user_search_cost_tokens,
             )
             cursor = _find(payload, ("cursor",))
+            search_id = _find(payload, ("search_id", "searchId"))
+            next_state: dict[str, str] = {}
+            if cursor is not None:
+                next_state["cursor"] = str(cursor)
+            if search_id:
+                next_state["search_id"] = str(search_id)
             return SearchResponse(
                 payload=payload,
                 items=_items(payload),
-                state={"cursor": str(cursor)} if cursor is not None else {},
+                state=next_state,
                 has_more=_has_more(payload),
             )
         params: dict[str, Any] = {"keyword": keyword, "page": page}
@@ -364,7 +395,7 @@ class TikHubProvider(JsonProvider):
 
     def resolve_share_link(self, url: str) -> dict[str, Any]:
         if self.platform != "douyin":
-            raise ValueError("该服务商不支持解析此平台短链")
+            raise ValueError("该平台不支持分享链接解析")
         for path, kind, keys in (
             (
                 self.share_link_path
@@ -383,6 +414,10 @@ class TikHubProvider(JsonProvider):
                 payload = self.client.request(
                     "GET", path, params={"url": url}, cost=self.share_link_cost_tokens
                 )
+            except ProviderError as exc:
+                if exc.status in {401, 402, 403}:
+                    raise
+                continue
             except Exception:
                 continue
             data = unwrap_data(payload)
@@ -390,9 +425,40 @@ class TikHubProvider(JsonProvider):
             if value in (None, "", []):
                 if isinstance(data, str) and data.strip():
                     value = data.strip()
-            if value not in (None, "", []):
-                return {"kind": kind, "id": str(value), "url": url}
-        raise ValueError("无法解析抖音短链，请粘贴完整主页链接")
+            text_value = str(value or "").strip()
+            if text_value and not text_value.startswith(("http://", "https://")):
+                return {"kind": kind, "id": text_value, "url": url}
+        for fallback_path, kind, keys in (
+            ("/api/v1/douyin/web/get_all_sec_user_id", "user", ("sec_user_id", "sec_uid", "secUid")),
+            ("/api/v1/douyin/web/get_all_aweme_id", "video", ("aweme_id", "awemeId")),
+        ):
+            try:
+                payload = self.client.request(
+                    "POST",
+                    fallback_path,
+                    json_body=[url],
+                    cost=self.share_link_cost_tokens,
+                )
+            except ProviderError as exc:
+                if exc.status in {401, 402, 403}:
+                    raise
+                continue
+            except Exception:
+                continue
+            data = unwrap_data(payload)
+            candidates: list[Any] = []
+            if isinstance(data, list):
+                candidates.extend(data[:3])
+            elif isinstance(data, dict):
+                candidates.extend(
+                    value for value in data.values() if isinstance(value, (list, dict, str))
+                )
+            for candidate in candidates:
+                value = _find(candidate, keys) if isinstance(candidate, dict) else candidate
+                text_value = str(value or "").strip()
+                if text_value and not text_value.startswith(("http://", "https://")):
+                    return {"kind": kind, "id": text_value, "url": url}
+        raise ValueError("无法解析抖音短链或分享文本中的主页/作品")
 
     def balance(self) -> BalanceResponse:
         payload = self.client.request("GET", self.provider.balance_path, cost=0)
@@ -462,7 +528,11 @@ class JustOneAPIProvider(JsonProvider):
         )
 
     def user(self, user_id: str, profile_url: str = "") -> Any:
-        params = {"secUid": user_id} if self.platform == "douyin" else {"userId": user_id}
+        params = (
+            {"secUid": user_id}
+            if self.platform == "douyin"
+            else {"userId": profile_url or user_id}
+        )
         return self.client.request(
             "GET", self.user_path, params=params, cost=self.user_cost_tokens
         )
@@ -493,13 +563,26 @@ class JustOneAPIProvider(JsonProvider):
         parts = [unquote(part) for part in urlsplit(redirect).path.split("/") if part]
         kind = ""
         resource_id = ""
-        for marker, value_kind in (("user", "user"), ("video", "video")):
+        for value_kind, marker in (
+            ("user", "user"),
+            ("user", "profile"),
+            ("video", "video"),
+            ("video", "explore"),
+            ("video", "item"),
+        ):
             if marker in parts:
                 index = parts.index(marker)
-                if index + 1 < len(parts):
+                candidate = ""
+                if marker == "user" and index + 2 < len(parts) and parts[index + 1] == "profile":
+                    candidate = parts[index + 2]
+                elif index + 1 < len(parts):
+                    candidate = parts[index + 1]
+                if candidate:
                     kind = value_kind
-                    resource_id = parts[index + 1]
-                break
+                    resource_id = candidate
+                    break
+        if not resource_id:
+            raise ValueError("分享链接未包含可识别的用户或作品 ID")
         return {"kind": kind, "id": resource_id, "url": redirect}
 
 
@@ -509,7 +592,6 @@ class SocialDataXProvider(JsonProvider):
     adapter = "socialdatax"
     supports_balance = True
     supports_user_search = True
-    supports_share_text_profile = True
     search_page_size = 20
 
     def search(self, keyword: str, page: int, state: dict[str, str]) -> SearchResponse:
@@ -580,9 +662,7 @@ class RedFoxProvider(JsonProvider):
     supports_balance = True
     search_page_size = 20
 
-    @property
-    def supports_user_search(self) -> bool:
-        return self.platform == "douyin"
+    supports_user_search = True
 
     def search(self, keyword: str, page: int, state: dict[str, str]) -> SearchResponse:
         offset = int(state.get("offset") or (page - 1) * 20)
@@ -601,26 +681,50 @@ class RedFoxProvider(JsonProvider):
     def search_users(
         self, keyword: str, page: int = 1, state: dict[str, str] | None = None
     ) -> SearchResponse:
-        if self.platform != "douyin":
-            raise ValueError("该平台暂不支持用户搜索")
+        state = state or {}
+        offset = int(state.get("offset") or (page - 1) * 20)
+        path = self.user_search_path or (
+            "/story/api/dyData/searchUser"
+            if self.platform == "douyin"
+            else "/story/api/xhsUser/searchUser"
+        )
         payload = self.client.request(
             "POST",
-            self.user_search_path or "/story/api/dyData/searchUser",
-            json_body={"keyword": keyword, "offset": 0, "sortType": "_0"},
+            path,
+            json_body={"keyword": keyword, "offset": offset, "sortType": "_0"},
             cost=self.user_search_cost_tokens,
         )
+        has_more = _has_more(payload)
         return SearchResponse(
             payload=payload,
             items=_items(payload),
-            state={},
-            has_more=False,
+            state={"offset": str(offset + 20)} if has_more else {},
+            has_more=has_more,
         )
 
     def user(self, user_id: str, profile_url: str = "") -> Any:
         if self.platform == "douyin":
-            body = {"accountId": user_id}
-        else:
-            body = {"accountId": user_id, "userId": user_id}
+            body: dict[str, Any] = {"accountId": user_id}
+            return self.client.request(
+                "POST", self.user_path, json_body=body, cost=self.user_cost_tokens
+            )
+        body: dict[str, Any] = {}
+        profile_id = ""
+        if profile_url:
+            parts = [part for part in urlsplit(profile_url).path.split("/") if part]
+            if "profile" in parts:
+                index = parts.index("profile")
+                if index + 1 < len(parts):
+                    profile_id = parts[index + 1]
+        if profile_id:
+            body["userId"] = profile_id
+        if user_id:
+            if len(user_id) == 24 and all(ch in "0123456789abcdefABCDEF" for ch in user_id):
+                body.setdefault("userId", user_id)
+            else:
+                body["accountId"] = user_id
+        if "accountId" not in body:
+            body["accountId"] = body.get("userId") or user_id
         return self.client.request(
             "POST", self.user_path, json_body=body, cost=self.user_cost_tokens
         )

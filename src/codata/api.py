@@ -125,6 +125,24 @@ class RnoteAPI:
             cost=cost,
         )
 
+    def search_users(
+        self,
+        keyword: str,
+        page: int = 1,
+        search_id: str | None = None,
+        path: str = "/api/v2/crawler/search/users",
+        cost: int = 0,
+    ) -> Any:
+        return self.client.get(
+            path,
+            {
+                "keyword": keyword,
+                "page": page,
+                "search_id": search_id,
+            },
+            cost=cost,
+        )
+
     def user(
         self,
         user_id: str,

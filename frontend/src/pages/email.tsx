@@ -2,9 +2,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import {
-  ChevronDown,
-  Eye,
-  EyeOff,
   LoaderCircle,
   Pause,
   Pencil,
@@ -22,9 +19,12 @@ import { fmtDateTime, fmtNumber } from "@/shared/format";
 import { useUnsavedGuard } from "@/shared/use-unsaved-guard";
 import type {
   EmailAccount,
-  EmailAccountInput,
   EmailOutboxItem,
 } from "@/shared/types";
+import { EmailAccountDialog } from "@/components/email-account-dialog";
+import { WEEKDAYS } from "@/components/email-account-shared";
+import { EmailReadinessCard } from "@/components/email-readiness";
+import { EmailSuppressionSection } from "@/components/email-suppression";
 import { EmailSignatureSection } from "@/components/email-signature";
 import { EmailTemplatesPanel } from "@/components/email-template";
 import { EmptyState, ErrorState, Page, PageHeader, Section } from "@/components/page";
@@ -48,10 +48,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { MultiSelect } from "@/components/multi-select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Switch } from "@/components/ui/switch";
 import {
   Table,
   TableBody,
@@ -60,62 +58,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
-
-const SMTP_PRESETS = [
-  { value: "qq", label: "QQ 邮箱", host: "smtp.qq.com", port: 465, security: "ssl", auth_method: "password" },
-  { value: "163", label: "163 邮箱", host: "smtp.163.com", port: 465, security: "ssl", auth_method: "password" },
-  { value: "aliyun_qiye", label: "阿里企业邮箱", host: "smtp.qiye.aliyun.com", port: 465, security: "ssl", auth_method: "password" },
-  { value: "gmail", label: "Gmail", host: "smtp.gmail.com", port: 465, security: "ssl", auth_method: "password" },
-  {
-    value: "outlook",
-    label: "Microsoft 365（企业邮箱）",
-    host: "smtp.office365.com",
-    port: 587,
-    security: "starttls",
-    auth_method: "microsoft_oauth",
-  },
-  { value: "custom", label: "自定义", host: "", port: 587, security: "starttls", auth_method: "password" },
-] as const;
 
 const BASE_PLATFORMS = [
   { value: "xhs", label: "小红书" },
   { value: "douyin", label: "抖音" },
 ];
-
-const WEEKDAYS = [
-  { value: 1, label: "一" },
-  { value: 2, label: "二" },
-  { value: 3, label: "三" },
-  { value: 4, label: "四" },
-  { value: 5, label: "五" },
-  { value: 6, label: "六" },
-  { value: 7, label: "日" },
-];
-
-const DEFAULT_TIMEZONE =
-  Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Shanghai";
-
-function weekdayPreset(days: number[]): string {
-  const key = [...new Set(days)].sort((a, b) => a - b).join(",");
-  if (key === "1,2,3,4,5") return "workdays";
-  if (key === "1,2,3,4,5,6,7") return "everyday";
-  if (key === "1,2,3,4,5,6") return "mon_sat";
-  if (key === "6,7") return "weekend";
-  return "custom";
-}
-
-function summarizeWeekdays(days: number[]): string {
-  const sorted = [...new Set(days)].sort((a, b) => a - b);
-  if (!sorted.length) return "未选择发送日";
-  if (sorted.join(",") === "1,2,3,4,5") return "工作日";
-  if (sorted.join(",") === "1,2,3,4,5,6,7") return "每天";
-  return sorted
-    .map(
-      (day) => `周${WEEKDAYS.find((item) => item.value === day)?.label || day}`,
-    )
-    .join("、");
-}
 
 const OUTBOX_STATUS: Record<
   string,
@@ -134,31 +81,29 @@ const OUTBOX_STATUS: Record<
   not_adopted: { label: "未采用", className: "border-slate-200 bg-slate-50 text-slate-600" },
 };
 
-const EMPTY_ACCOUNT: EmailAccountInput = {
-  scope: "personal",
-  label: "",
-  from_name: "",
-  from_email: "",
-  reply_to: "",
-  host: "",
-  port: 587,
-  security: "starttls",
-  username: "",
-  password: "",
-  auth_method: "password",
-  oauth_tenant_id: "",
-  oauth_client_id: "",
-  daily_limit: 0,
-  min_interval_seconds: 60,
-  sender_title: "",
-  sender_wechat: "",
-  timezone: DEFAULT_TIMEZONE,
-  window_start: "09:00",
-  window_end: "18:00",
-  weekdays: [1, 2, 3, 4, 5],
-  jitter_seconds: 30,
-  auto_mark_contacted: true,
-};
+function accountPolicyLabel(account: EmailAccount) {
+  const defaultWeekdays = [1, 2, 3, 4, 5].join(",");
+  const isDefault =
+    account.daily_limit === 0 &&
+    account.min_interval_seconds === 60 &&
+    account.window_start === "09:00" &&
+    account.window_end === "18:00" &&
+    [...account.weekdays].sort((a, b) => a - b).join(",") === defaultWeekdays &&
+    account.auto_mark_contacted;
+  if (isDefault) return "默认策略";
+  return [
+    account.daily_limit > 0 ? `每日 ${account.daily_limit} 封` : "每日不限",
+    `间隔 ${account.min_interval_seconds}s`,
+    `${account.window_start}–${account.window_end}`,
+    `周${[...account.weekdays]
+      .sort((a, b) => a - b)
+      .map((day) => WEEKDAYS.find((item) => item.value === day)?.label || day)
+      .join("")}`,
+    account.auto_mark_contacted ? null : "不自动标记",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 function accountStateBadge(account: EmailAccount) {
   if (!account.enabled) {
@@ -261,136 +206,6 @@ function outboxNote(item: EmailOutboxItem) {
   return "符合发送条件";
 }
 
-function SuppressionSection() {
-  const queryClient = useQueryClient();
-  const [email, setEmail] = useState("");
-  const [reason, setReason] = useState("");
-
-  const query = useQuery({
-    queryKey: ["email-suppressions"],
-    queryFn: api.getEmailSuppressions,
-  });
-  const addMutation = useMutation({
-    mutationFn: () =>
-      api.addEmailSuppression({ email: email.trim(), reason: reason.trim() }),
-    onSuccess: async () => {
-      toast.success("已加入退订名单");
-      setEmail("");
-      setReason("");
-      await queryClient.invalidateQueries({ queryKey: ["email-suppressions"] });
-      await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
-    },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "添加失败"),
-  });
-  const deleteMutation = useMutation({
-    mutationFn: (id: number) => api.deleteEmailSuppression(id),
-    onSuccess: async () => {
-      toast.success("已移出退订名单");
-      await queryClient.invalidateQueries({ queryKey: ["email-suppressions"] });
-      await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
-    },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "删除失败"),
-  });
-
-  const items = query.data?.items ?? [];
-  return (
-    <Section
-      title="退订名单"
-      description="名单内邮箱不会出现在可发送列表，发送前还会再次校验。"
-      contentClassName="px-0"
-    >
-      <div className="flex flex-wrap items-end gap-2 px-4 pb-3">
-        <div className="min-w-56 flex-1 space-y-2">
-          <Label htmlFor="suppression-email">邮箱</Label>
-          <Input
-            id="suppression-email"
-            type="email"
-            value={email}
-            onChange={(event) => setEmail(event.target.value)}
-            placeholder="name@example.com"
-          />
-        </div>
-        <div className="w-48 space-y-2">
-          <Label htmlFor="suppression-reason">原因</Label>
-          <Input
-            id="suppression-reason"
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-            placeholder="选填"
-          />
-        </div>
-        <Button
-          onClick={() => addMutation.mutate()}
-          disabled={addMutation.isPending || !email.trim()}
-        >
-          添加
-        </Button>
-      </div>
-      {query.isLoading ? (
-        <Skeleton className="mx-4 h-20" />
-      ) : query.error ? (
-        <div className="p-4">
-          <ErrorState
-            message={query.error instanceof Error ? query.error.message : "加载退订邮箱失败"}
-            action={
-              <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-                ??
-              </Button>
-            }
-          />
-        </div>
-      ) : items.length === 0 ? (
-        <p className="px-4 text-sm text-muted-foreground">暂无退订邮箱。</p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>邮箱</TableHead>
-              <TableHead>原因</TableHead>
-              <TableHead>来源</TableHead>
-              <TableHead>时间</TableHead>
-              <TableHead className="text-right">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {items.map((item) => (
-              <TableRow key={item.id}>
-                <TableCell>{item.email}</TableCell>
-                <TableCell className="text-muted-foreground">
-                  {item.reason || "—"}
-                </TableCell>
-                <TableCell className="text-muted-foreground">
-                  {item.source || "—"}
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground">
-                  {fmtDateTime(item.created_at)}
-                </TableCell>
-                <TableCell className="text-right">
-                  <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    aria-label="移除退订邮箱"
-                    onClick={() => {
-                      if (window.confirm(`将 ${item.email} 移出退订名单？之后可再次被外联。`)) {
-                        deleteMutation.mutate(item.id);
-                      }
-                    }}
-                    disabled={deleteMutation.isPending}
-                  >
-                    <Trash2 />
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
-    </Section>
-  );
-}
-
 export function EmailPage() {
   const { user } = useAuth();
   const isAdmin = user?.role === "admin";
@@ -407,15 +222,10 @@ export function EmailPage() {
   const [selectedAccountId, setSelectedAccountId] = useState(params.get("account") ?? "");
   const [accountDialogOpen, setAccountDialogOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState<EmailAccount | null>(null);
-  const [accountForm, setAccountForm] = useState<EmailAccountInput>({
-    ...EMPTY_ACCOUNT,
-  });
-  const [accountPreset, setAccountPreset] = useState("custom");
-  const [accountAdvancedOpen, setAccountAdvancedOpen] = useState(false);
-  const [accountWeekdayMode, setAccountWeekdayMode] = useState("workdays");
   const [selectedTemplateId, setSelectedTemplateId] = useState<number | null>(null);
-  const [showAccountPassword, setShowAccountPassword] = useState(false);
-  const [testRecipient, setTestRecipient] = useState("");
+  const [testSendAccount, setTestSendAccount] = useState<EmailAccount | null>(null);
+  const [testSendEmail, setTestSendEmail] = useState("");
+  const [publicUrlInput, setPublicUrlInput] = useState("");
   const [accountDirty, setAccountDirty] = useState(false);
   const [templateDirty, setTemplateDirty] = useState(false);
   const [signatureDirty, setSignatureDirty] = useState(false);
@@ -530,14 +340,19 @@ export function EmailPage() {
   const templatesQuery = useQuery({
     queryKey: ["email-templates"],
     queryFn: api.listEmailTemplates,
-    enabled: tab === "outbox" || tab === "templates",
+    enabled: tab === "outbox" || tab === "accounts" || tab === "templates",
   });
   const workerQuery = useQuery({
     queryKey: ["email-worker-status"],
     queryFn: api.getEmailWorkerStatus,
     refetchInterval: 10000,
-    enabled: tab === "outbox",
+    enabled: tab === "outbox" || tab === "accounts",
   });
+  useEffect(() => {
+    if (settingsQuery.data?.email_public_url !== undefined) {
+      setPublicUrlInput(settingsQuery.data.email_public_url);
+    }
+  }, [settingsQuery.data?.email_public_url]);
   const ownersQuery = useQuery({
     queryKey: ["creator-owners"],
     queryFn: api.getCreatorOwners,
@@ -604,6 +419,13 @@ export function EmailPage() {
       !activeAccount.auth_error &&
       activeAccount.last_test_at &&
       !activeAccount.last_test_error,
+  );
+  const hasReadyAccount = accounts.some(
+    (account) =>
+      account.enabled &&
+      !account.auth_error &&
+      Boolean(account.last_test_at) &&
+      !account.last_test_error,
   );
   const plaintextSmtpAllowed =
     settingsQuery.data?.email_smtp_allow_plaintext === true;
@@ -675,9 +497,6 @@ export function EmailPage() {
       ),
     )
     .filter((item): item is EmailOutboxItem => Boolean(item));
-  const readyItems = items.filter(
-    (item) => item.status === "ready" && item.email,
-  );
   const selectedReadyCount = selectedItems.filter((item) => item.status === "ready").length;
   const selectedPendingCount = selectedItems.filter(
     (item) => item.status === "pending" && item.recipient_id && item.can_manage,
@@ -693,104 +512,22 @@ export function EmailPage() {
 
   const openCreateAccount = () => {
     setEditingAccount(null);
-    setAccountPreset("custom");
-    setAccountForm({ ...EMPTY_ACCOUNT, scope: "personal" });
-    setAccountAdvancedOpen(false);
-    setAccountWeekdayMode("workdays");
-    setShowAccountPassword(false);
-    setTestRecipient("");
     setAccountDirty(false);
     setAccountDialogOpen(true);
   };
 
   const openEditAccount = (account: EmailAccount) => {
     setEditingAccount(account);
-    setAccountPreset("custom");
-    setAccountForm({
-      scope: account.scope,
-      label: account.label,
-      from_name: account.from_name,
-      from_email: account.from_email,
-      reply_to: account.reply_to,
-      host: account.host,
-      port: account.port,
-      security: account.security,
-      username: account.username,
-      password: "",
-      auth_method: account.auth_method,
-      oauth_tenant_id: account.oauth_tenant_id,
-      oauth_client_id: account.oauth_client_id,
-      daily_limit: account.daily_limit,
-      min_interval_seconds: account.min_interval_seconds,
-      sender_title: account.sender_title,
-      sender_wechat: account.sender_wechat,
-      timezone: account.timezone,
-      window_start: account.window_start,
-      window_end: account.window_end,
-      weekdays: account.weekdays,
-      jitter_seconds: account.jitter_seconds,
-      auto_mark_contacted: account.auto_mark_contacted,
-      enabled: account.enabled,
-    });
-    setAccountAdvancedOpen(false);
-    setAccountWeekdayMode(weekdayPreset(account.weekdays));
-    setShowAccountPassword(false);
-    setTestRecipient("");
     setAccountDirty(false);
     setAccountDialogOpen(true);
   };
 
-  const accountMutation = useMutation({
-    mutationFn: (variables?: { testAfterSave?: boolean; sendTestTo?: string }) => {
-      const payload = { ...accountForm };
-      if (editingAccount && !payload.password) delete payload.password;
-      return editingAccount
-        ? api.updateEmailAccount(editingAccount.id, payload)
-        : api.createEmailAccount(payload);
-    },
-    onSuccess: async (saved, variables) => {
-      const wasEditing = Boolean(editingAccount);
-      const shouldTest = variables?.testAfterSave === true;
-      setAccountDirty(false);
-      setEditingAccount(saved);
-      await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
-      setSelectedAccountId(String(saved.id));
-      await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
-      if (!shouldTest) {
-        toast.success(
-          wasEditing
-            ? "发件设置已保存"
-            : "发件账号已创建，尚未验证 SMTP；请发送测试邮件确认",
-        );
-        setAccountDialogOpen(false);
-        setEditingAccount(null);
-        return;
-      }
-      try {
-        const result = await api.testEmailAccount(
-          saved.id,
-          variables?.sendTestTo ?? testRecipient.trim(),
-        );
-        toast.success(
-          result.sent_test
-            ? "账号已保存，SMTP 测试邮件已发送"
-            : "账号已保存，SMTP 连接验证成功，未发送邮件",
-        );
-        setAccountDialogOpen(false);
-        setEditingAccount(null);
-        await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
-      } catch (error) {
-        toast.error(
-          `账号已保存，但 SMTP 测试失败：${
-            error instanceof Error ? error.message : "未知错误"
-          }`,
-        );
-        await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
-      }
-    },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "保存失败"),
-  });
+  const handleAccountSaved = async (saved: EmailAccount) => {
+    setSelectedAccountId(String(saved.id));
+    setEditingAccount(saved);
+    await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
+    await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
+  };
   const testMutation = useMutation({
     mutationFn: ({
       accountId,
@@ -799,16 +536,43 @@ export function EmailPage() {
       accountId: number;
       sendTestTo?: string;
     }) => api.testEmailAccount(accountId, sendTestTo),
-    onSuccess: async (result) => {
+    onSuccess: async (result, variables) => {
       toast.success(
         result.sent_test
           ? "SMTP 测试邮件已发送"
           : "SMTP 连接和登录验证成功，未发送邮件",
       );
+      if (variables.sendTestTo) {
+        setTestSendAccount(null);
+        setTestSendEmail("");
+      }
       await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "SMTP 测试失败"),
+  });
+  const toggleAccountMutation = useMutation({
+    mutationFn: (account: EmailAccount) =>
+      api.updateEmailAccount(account.id, { enabled: !account.enabled }),
+    onSuccess: async (_result, account) => {
+      toast.success(account.enabled ? "发件账号已停用" : "发件账号已启用");
+      await queryClient.invalidateQueries({ queryKey: ["email-accounts"] });
+      await queryClient.invalidateQueries({ queryKey: ["email-outbox"] });
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "操作失败"),
+  });
+  const publicUrlMutation = useMutation({
+    mutationFn: (publicUrl: string) => api.updateEmailPublicUrl(publicUrl),
+    onSuccess: async (data) => {
+      toast.success("对外访问地址已保存，自动发件已重新就绪");
+      setPublicUrlInput(data.email_public_url ?? "");
+      queryClient.setQueryData(["settings"], data);
+      await queryClient.invalidateQueries({ queryKey: ["settings"] });
+      await queryClient.invalidateQueries({ queryKey: ["email-worker-status"] });
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "保存对外访问地址失败"),
   });
   const deleteAccountMutation = useMutation({
     mutationFn: (accountId: number) => api.deleteEmailAccount(accountId),
@@ -969,9 +733,7 @@ export function EmailPage() {
       return;
     }
     if (!emailSendingEnabled) {
-      toast.error(
-        "CODATA_PUBLIC_URL 未配置或格式无效，自动邮件发送已禁用，请先完成服务端配置",
-      );
+      toast.error("自动发件尚未就绪：请先配置对外访问地址");
       return;
     }
     if (
@@ -1039,37 +801,10 @@ export function EmailPage() {
     setSelected({});
   };
 
-  const updateAccountForm = (patch: Partial<EmailAccountInput>) => {
-    setAccountDirty(true);
-    setAccountForm((current) => ({ ...current, ...patch }));
-  };
-
-  const closeAccountDialog = () => {
-    if (
-      accountDirty &&
-      !window.confirm("发件账号修改尚未保存，确定关闭？")
-    ) {
-      return;
-    }
-    setAccountDirty(false);
-    setAccountDialogOpen(false);
-  };
-
   useUnsavedGuard(
-    (accountDialogOpen && accountDirty && !accountMutation.isPending) ||
-      templateDirty ||
-      signatureDirty,
-    "有邮件设置修改尚未保存，确定离开当前页面？",
+    (accountDialogOpen && accountDirty) || templateDirty || signatureDirty,
+    "邮件设置修改尚未保存，确定离开当前页面？",
   );
-
-  const accountFormIncomplete =
-    !accountForm.from_email ||
-    !accountForm.host ||
-    !accountForm.username ||
-    (!editingAccount && !accountForm.password) ||
-    (accountForm.auth_method === "microsoft_oauth" &&
-      (!accountForm.oauth_tenant_id || !accountForm.oauth_client_id)) ||
-    !(accountForm.weekdays ?? []).length;
 
   return (
     <Page>
@@ -1112,13 +847,31 @@ export function EmailPage() {
           }
         />
 
+        {tab !== "templates" && !accountsQuery.isLoading && !templatesQuery.isLoading ? (
+          <EmailReadinessCard
+            isAdmin={isAdmin}
+            publicUrl={publicUrlInput}
+            publicUrlValid={settingsQuery.data?.email_public_url_valid !== false}
+            workerError={workerQuery.isError}
+            workerStale={workerQuery.data?.stale === true && settingsQuery.data?.email_public_url_valid === true}
+            workerLastTickAt={workerQuery.data?.last_tick_at}
+            workerLastError={workerQuery.data?.last_error}
+            hasAccounts={accounts.length > 0}
+            hasReadyAccount={hasReadyAccount}
+            hasTemplate={templates.some(
+              (item) => Boolean(String(item.subject || "").trim() && String(item.body || "").trim()),
+            )}
+            savingPublicUrl={publicUrlMutation.isPending}
+            formatTime={(value) => (value ? fmtDateTime(value) : "从未")}
+            onPublicUrlChange={setPublicUrlInput}
+            onSavePublicUrl={() => publicUrlMutation.mutate(publicUrlInput.trim())}
+            onOpenAccounts={() => setTab("accounts")}
+            onOpenTemplates={() => setTab("templates")}
+          />
+        ) : null}
+
         <TabsContent value="accounts" className="space-y-6">
         <div className="space-y-6">
-          {settingsQuery.data && !settingsQuery.data.email_public_url_valid ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              CODATA_PUBLIC_URL 未配置或格式无效：可以添加账号并发送测试邮件，但自动发件队列会被禁用。
-            </div>
-          ) : null}
           <Section
             title="发件账号"
             description="维护 SMTP 连接与发送策略。"
@@ -1161,9 +914,8 @@ export function EmailPage() {
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>名称 / 发件人</TableHead>
+                    <TableHead>账号 / 发件人</TableHead>
                     <TableHead>策略</TableHead>
-                    <TableHead>范围</TableHead>
                     <TableHead>状态</TableHead>
                     <TableHead className="text-right">操作</TableHead>
                   </TableRow>
@@ -1172,27 +924,26 @@ export function EmailPage() {
                   {accounts.map((account) => (
                     <TableRow key={account.id}>
                       <TableCell>
-                        <div className="font-medium">
-                          {account.label || account.from_email}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-medium">
+                            {account.label || account.from_email}
+                          </span>
+                          <Badge variant="outline" className="font-normal">
+                            {account.scope === "shared" ? "共享" : "个人"}
+                          </Badge>
                         </div>
                         <div className="text-xs text-muted-foreground">
                           {account.from_email} · {account.host}:{account.port}
                         </div>
                       </TableCell>
                       <TableCell className="text-xs text-muted-foreground">
-                        {account.daily_limit > 0
-                          ? `每日 ${account.daily_limit} 封`
-                          : "每日不限"}{" "}
-                        · 间隔 {account.min_interval_seconds}s
-                        <div>
-                          {account.window_start}–{account.window_end} · 周
-                          {account.weekdays.map((day) => WEEKDAYS.find((item) => item.value === day)?.label || day).join("")}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="font-normal">
-                          {account.scope === "shared" ? "共享" : "个人"}
-                        </Badge>
+                        <span
+                          title={`${account.window_start}–${account.window_end} · 周${account.weekdays
+                            .map((day) => WEEKDAYS.find((item) => item.value === day)?.label || day)
+                            .join("")}`}
+                        >
+                          {accountPolicyLabel(account)}
+                        </span>
                       </TableCell>
                       <TableCell>
                         {accountStateBadge(account)}
@@ -1203,7 +954,7 @@ export function EmailPage() {
                         ) : null}
                       </TableCell>
                       <TableCell className="text-right">
-                        <div className="flex justify-end gap-1">
+                        <div className="flex flex-wrap justify-end gap-1">
                           <Button
                             size="sm"
                             variant="outline"
@@ -1213,6 +964,32 @@ export function EmailPage() {
                           >
                             连接测试
                           </Button>
+                          {account.can_manage ? (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setTestSendAccount(account);
+                                setTestSendEmail(account.from_email);
+                              }}
+                              disabled={!account.enabled || testMutation.isPending}
+                              title="向指定邮箱真实发送一封测试邮件"
+                            >
+                              发送测试
+                            </Button>
+                          ) : null}
+                          {account.can_manage ? (
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={account.enabled ? "停用发件账号" : "启用发件账号"}
+                              title={account.enabled ? "停用账号" : "启用账号"}
+                              onClick={() => toggleAccountMutation.mutate(account)}
+                              disabled={toggleAccountMutation.isPending}
+                            >
+                              {account.enabled ? <Pause /> : <Play />}
+                            </Button>
+                          ) : null}
                           {account.can_manage && account.recoverable_campaigns > 0 ? (
                             <Button
                               size="sm"
@@ -1264,7 +1041,7 @@ export function EmailPage() {
               </Table>
             )}
           </Section>
-          {isAdmin ? <SuppressionSection /> : null}
+          {isAdmin ? <EmailSuppressionSection /> : null}
         </div>
         </TabsContent>
 
@@ -1352,44 +1129,6 @@ export function EmailPage() {
               )}
             </CardContent>
           </Card>
-
-          {!activeTemplate?.subject || !activeTemplate?.body ? (
-            <p className="text-sm text-amber-700">
-              还没有可用的邮件模板，请到「邮件模板」中创建或选择。
-            </p>
-          ) : null}
-
-          {workerQuery.error ? (
-            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-              无法读取邮件后台状态：
-              {workerQuery.error instanceof Error
-                ? workerQuery.error.message
-                : "请稍后重试"}
-            </div>
-          ) : null}
-
-          {workerQuery.data &&
-          ((workerQuery.data.stale && workerQuery.data.public_url_configured) ||
-            Boolean(workerQuery.data.last_error) ||
-            !workerQuery.data.public_url_configured) ? (
-            <div className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-              {workerQuery.data.stale && workerQuery.data.public_url_configured ? (
-                <div className="font-medium">
-                  {workerQuery.data.last_tick_at
-                    ? `发件 worker 心跳超时（最近 ${fmtDateTime(workerQuery.data.last_tick_at)}）`
-                    : "发件 worker 尚未启动"}
-                </div>
-              ) : null}
-              {workerQuery.data.last_error ? (
-                <div>最近错误：{workerQuery.data.last_error}</div>
-              ) : null}
-              {!workerQuery.data.public_url_configured ? (
-                <div>
-                  CODATA_PUBLIC_URL 未配置或格式无效：自动邮件发送已禁用。请配置 http/https 公网地址并重启服务。
-                </div>
-              ) : null}
-            </div>
-          ) : null}
 
           <Section
             title="筛选"
@@ -1543,7 +1282,7 @@ export function EmailPage() {
                         : workerQuery.isError || !workerQuery.data
                           ? "无法读取邮件后台状态，请稍后重试"
                         : !emailSendingEnabled
-                          ? "CODATA_PUBLIC_URL 未配置或格式无效，自动邮件发送已禁用"
+                                        ? "自动发件尚未就绪：请先配置对外访问地址"
                           : undefined
                     }
                   >
@@ -1757,7 +1496,7 @@ export function EmailPage() {
                                       : workerQuery.isError || !workerQuery.data
                                         ? "无法读取邮件后台状态，请稍后重试"
                                       : !emailSendingEnabled
-                                        ? "CODATA_PUBLIC_URL 未配置或格式无效，自动邮件发送已禁用"
+                          ? "自动发件尚未就绪：请先配置对外访问地址"
                                         : undefined
                                   }
                                 >
@@ -1866,544 +1605,83 @@ export function EmailPage() {
         </TabsContent>
       </Tabs>
 
-      <Dialog
+      <EmailAccountDialog
         open={accountDialogOpen}
+        account={editingAccount}
+        isAdmin={isAdmin}
+        plaintextSmtpAllowed={plaintextSmtpAllowed}
+        onOpenChange={(nextOpen) => {
+          setAccountDialogOpen(nextOpen);
+          if (!nextOpen) setEditingAccount(null);
+        }}
+        onDirtyChange={setAccountDirty}
+        onSaved={handleAccountSaved}
+      />
+
+      <Dialog
+        open={Boolean(testSendAccount)}
         onOpenChange={(open) => {
-          if (open) setAccountDialogOpen(true);
-          else closeAccountDialog();
+          if (!open && !testMutation.isPending) {
+            setTestSendAccount(null);
+            setTestSendEmail("");
+          }
         }}
       >
-        <DialogContent className="grid max-h-[85vh] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden p-0 sm:max-w-3xl">
-          <DialogHeader className="space-y-1.5 border-b px-5 pt-5 pr-12 pb-3">
-            <DialogTitle>
-              {editingAccount ? "发件设置" : "添加发件账号"}
-            </DialogTitle>
-            <DialogDescription>
-              配置 SMTP 与发送策略；模板和签名在「邮件模板」中维护。
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="min-h-0 overflow-y-auto px-5 py-4">
-            <div className="space-y-4">
-              <section className="space-y-3">
-                <h3 className="text-sm font-semibold">账号</h3>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {isAdmin && !editingAccount ? (
-                    <div className="space-y-2">
-                      <Label htmlFor="account-scope">账号范围</Label>
-                      <Select
-                        value={accountForm.scope}
-                        onValueChange={(value) => updateAccountForm({ scope: value })}
-                      >
-                        <SelectTrigger id="account-scope" className="w-full"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="personal">个人</SelectItem>
-                          <SelectItem value="shared">共享（全员可用）</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ) : null}
-                  <div className="space-y-2">
-                    <Label htmlFor="account-preset">服务商预设</Label>
-                    <Select
-                      value={accountPreset}
-                      onValueChange={(value) => {
-                        setAccountPreset(value);
-                        const preset = SMTP_PRESETS.find((item) => item.value === value);
-                        if (preset && preset.value !== "custom") {
-                          updateAccountForm({
-                            host: preset.host,
-                            port: preset.port,
-                            security: preset.security,
-                            auth_method: preset.auth_method,
-                          });
-                        }
-                      }}
-                    >
-                      <SelectTrigger id="account-preset" className="w-full"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {SMTP_PRESETS.map((item) => (
-                          <SelectItem key={item.value} value={item.value}>
-                            {item.label}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-label">账号昵称</Label>
-                    <Input
-                      id="account-label"
-                      value={accountForm.label ?? ""}
-                      onChange={(event) => updateAccountForm({ label: event.target.value })}
-                      placeholder="例如：Jessi / NIHPLOD 中国"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-from-name">发件人名称</Label>
-                    <Input
-                      id="account-from-name"
-                      value={accountForm.from_name ?? ""}
-                      onChange={(event) => updateAccountForm({ from_name: event.target.value })}
-                      placeholder="例如：Jessi Zhang"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-title">职位</Label>
-                    <Input
-                      id="account-title"
-                      value={accountForm.sender_title ?? ""}
-                      onChange={(event) =>
-                        updateAccountForm({ sender_title: event.target.value })
-                      }
-                      placeholder="例如：品牌经理"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-wechat">微信</Label>
-                    <Input
-                      id="account-wechat"
-                      value={accountForm.sender_wechat ?? ""}
-                      onChange={(event) =>
-                        updateAccountForm({ sender_wechat: event.target.value })
-                      }
-                      placeholder="例如：jessi3587"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-from-email">发件邮箱</Label>
-                    <Input
-                      id="account-from-email"
-                      type="email"
-                      value={accountForm.from_email}
-                      onChange={(event) => updateAccountForm({ from_email: event.target.value })}
-                      placeholder="ops@example.com"
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-reply-to">回复邮箱（可选）</Label>
-                    <Input
-                      id="account-reply-to"
-                      type="email"
-                      value={accountForm.reply_to ?? ""}
-                      onChange={(event) => updateAccountForm({ reply_to: event.target.value })}
-                      placeholder="reply@example.com"
-                    />
-                  </div>
-                </div>
-                {editingAccount ? (
-                  <div className="flex items-center justify-between gap-3 border-t pt-3">
-                    <div>
-                      <Label htmlFor="account-enabled">启用发件账号</Label>
-                      <p className="text-xs text-muted-foreground">
-                        停用后，正在排队的发送会在下一轮暂停。
-                      </p>
-                    </div>
-                    <Switch
-                      id="account-enabled"
-                      checked={accountForm.enabled ?? true}
-                      onCheckedChange={(checked) =>
-                        updateAccountForm({ enabled: checked })
-                      }
-                    />
-                  </div>
-                ) : null}
-              </section>
-
-              <section className="space-y-3 border-t pt-4">
-                <h3 className="text-sm font-semibold">SMTP</h3>
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-2">
-                    <Label htmlFor="account-host">SMTP 主机</Label>
-                    <Input
-                      id="account-host"
-                      value={accountForm.host}
-                      onChange={(event) => updateAccountForm({ host: event.target.value })}
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-port">端口</Label>
-                    <Input
-                      id="account-port"
-                      type="number"
-                      value={accountForm.port}
-                      onChange={(event) =>
-                        updateAccountForm({ port: Number(event.target.value) || 0 })
-                      }
-                    />
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-security">加密方式</Label>
-                    <Select
-                      value={accountForm.security}
-                      onValueChange={(value) => updateAccountForm({ security: value })}
-                    >
-                      <SelectTrigger id="account-security" className="w-full"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="ssl">SSL（465）</SelectItem>
-                        <SelectItem value="starttls">STARTTLS（587）</SelectItem>
-                        <SelectItem value="none" disabled={!plaintextSmtpAllowed}>
-                          明文（需服务端开启）
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                    {!plaintextSmtpAllowed ? (
-                      <p className="text-xs text-muted-foreground">
-                        服务端未开启明文 SMTP，请使用 SSL 或 STARTTLS。
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-auth-method">认证方式</Label>
-                    <Select
-                      value={accountForm.auth_method ?? "password"}
-                      onValueChange={(value: "password" | "microsoft_oauth") =>
-                        updateAccountForm(
-                          value === "microsoft_oauth"
-                            ? {
-                                auth_method: value,
-                                host: "smtp.office365.com",
-                                port: 587,
-                                security: "starttls",
-                              }
-                            : { auth_method: value },
-                        )
-                      }
-                    >
-                      <SelectTrigger id="account-auth-method" className="w-full"><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="password">密码 / 授权码</SelectItem>
-                        <SelectItem value="microsoft_oauth">
-                          Microsoft 365 OAuth 2.0（企业邮箱）
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="account-username">SMTP 用户名</Label>
-                    <Input
-                      id="account-username"
-                      value={accountForm.username}
-                      onChange={(event) => updateAccountForm({ username: event.target.value })}
-                    />
-                  </div>
-                  {accountForm.auth_method === "microsoft_oauth" ? (
-                    <>
-                      <div className="space-y-2">
-                        <Label htmlFor="account-oauth-tenant">微软租户 ID</Label>
-                        <Input
-                          id="account-oauth-tenant"
-                          value={accountForm.oauth_tenant_id ?? ""}
-                          onChange={(event) => updateAccountForm({ oauth_tenant_id: event.target.value })}
-                          placeholder="00000000-0000-0000-0000-000000000000"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <Label htmlFor="account-oauth-client">应用客户端 ID</Label>
-                        <Input
-                          id="account-oauth-client"
-                          value={accountForm.oauth_client_id ?? ""}
-                          onChange={(event) => updateAccountForm({ oauth_client_id: event.target.value })}
-                          placeholder="00000000-0000-0000-0000-000000000000"
-                        />
-                      </div>
-                      <p className="text-xs text-muted-foreground sm:col-span-2">
-                        仅支持 Microsoft 365 组织邮箱，个人 Outlook.com 不支持此模式。应用需获得管理员同意的 SMTP.SendAsApp
-                        权限，并确认目标邮箱已开启 SMTP AUTH；系统使用客户端凭据获取令牌，通过 XOAUTH2 发送。
-                      </p>
-                    </>
-                  ) : null}
-                  <div className="space-y-2 sm:col-span-2">
-                    <Label htmlFor="account-password">
-                      {accountForm.auth_method === "microsoft_oauth"
-                        ? editingAccount
-                          ? "新客户端密钥（留空不修改）"
-                          : "应用客户端密钥"
-                        : editingAccount
-                          ? "新密码或授权码（留空不修改）"
-                          : "密码 / 授权码"}
-                    </Label>
-                    <div className="relative">
-                      <Input
-                        id="account-password"
-                        type={showAccountPassword ? "text" : "password"}
-                        value={accountForm.password ?? ""}
-                        onChange={(event) =>
-                          updateAccountForm({ password: event.target.value })
-                        }
-                        autoComplete="new-password"
-                        className="pr-9"
-                      />
-                      <button
-                        type="button"
-                        className="absolute top-1/2 right-1 inline-flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
-                        aria-label={
-                          showAccountPassword ? "隐藏密码" : "显示密码"
-                        }
-                        onClick={() => setShowAccountPassword((value) => !value)}
-                      >
-                        {showAccountPassword ? (
-                          <EyeOff className="size-4" />
-                        ) : (
-                          <Eye className="size-4" />
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-                <div className="space-y-2 border-t pt-4">
-                  <Label htmlFor="account-test-recipient">测试收件邮箱（可选）</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      id="account-test-recipient"
-                      type="email"
-                      value={testRecipient}
-                      onChange={(event) => setTestRecipient(event.target.value)}
-                      placeholder="name@example.com"
-                    />
-                    {editingAccount ? (
-                      <Button
-                        variant="outline"
-                        onClick={() =>
-                          testMutation.mutate({
-                            accountId: editingAccount.id,
-                            sendTestTo: testRecipient.trim(),
-                          })
-                        }
-                        disabled={testMutation.isPending || !testRecipient.trim()}
-                      >
-                        {testMutation.isPending ? (
-                          <LoaderCircle className="animate-spin" />
-                        ) : (
-                          <Send />
-                        )}
-                        发送测试
-                      </Button>
-                    ) : null}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    {editingAccount
-                      ? "使用已保存的账号配置真实发送；如有修改请先保存。"
-                      : "点击「保存并测试」可立即验证。填写邮箱会真实发送测试邮件；留空则只验证 SMTP 连接。"}
-                  </p>
-                </div>
-              </section>
-
-              <section className="space-y-3 border-t pt-4">
-                <div className="rounded-lg border">
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left"
-                    onClick={() => setAccountAdvancedOpen((value) => !value)}
-                    aria-expanded={accountAdvancedOpen}
-                  >
-                    <div className="min-w-0">
-                      <div className="text-sm font-medium">高级发送策略</div>
-                      <div className="truncate text-xs text-muted-foreground">
-                        {summarizeWeekdays(accountForm.weekdays ?? [])}{" "}
-                        {accountForm.window_start ?? "09:00"}–
-                        {accountForm.window_end ?? "18:00"} ·{" "}
-                        {(accountForm.daily_limit ?? 0) > 0
-                          ? `每日 ${accountForm.daily_limit} 封`
-                          : "每日不限制"}{" "}
-                        · 间隔 {accountForm.min_interval_seconds ?? 60}s
-                        {accountForm.auto_mark_contacted ? " · 自动标记" : ""}
-                      </div>
-                    </div>
-                    <ChevronDown
-                      className={
-                        accountAdvancedOpen
-                          ? "size-4 shrink-0 rotate-180 transition-transform"
-                          : "size-4 shrink-0 transition-transform"
-                      }
-                    />
-                  </button>
-
-                  {accountAdvancedOpen ? (
-                    <div className="space-y-4 border-t px-3 py-4">
-                      <div className="grid gap-3 sm:grid-cols-2">
-                        <div className="space-y-2">
-                          <Label htmlFor="account-weekday-mode">发送日</Label>
-                          <Select
-                            value={accountWeekdayMode}
-                            onValueChange={(value) => {
-                              setAccountWeekdayMode(value);
-                              const presets: Record<string, number[]> = {
-                                workdays: [1, 2, 3, 4, 5],
-                                everyday: [1, 2, 3, 4, 5, 6, 7],
-                                mon_sat: [1, 2, 3, 4, 5, 6],
-                                weekend: [6, 7],
-                              };
-                              if (value === "custom") return;
-                              updateAccountForm({ weekdays: presets[value] });
-                            }}
-                          >
-                            <SelectTrigger id="account-weekday-mode" className="w-full">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="workdays">工作日（周一至周五）</SelectItem>
-                              <SelectItem value="everyday">每天</SelectItem>
-                              <SelectItem value="mon_sat">周一至周六</SelectItem>
-                              <SelectItem value="weekend">周末</SelectItem>
-                              <SelectItem value="custom">自定义…</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        <div className="space-y-2">
-                          <Label>发送时段</Label>
-                          <div className="flex items-center gap-2">
-                            <Input
-                              type="time"
-                              value={accountForm.window_start ?? "09:00"}
-                              onChange={(event) =>
-                                updateAccountForm({ window_start: event.target.value })
-                              }
-                              className="min-w-0 flex-1"
-                              aria-label="开始时段"
-                            />
-                            <span className="text-xs text-muted-foreground">至</span>
-                            <Input
-                              type="time"
-                              value={accountForm.window_end ?? "18:00"}
-                              onChange={(event) =>
-                                updateAccountForm({ window_end: event.target.value })
-                              }
-                              className="min-w-0 flex-1"
-                              aria-label="结束时段"
-                            />
-                          </div>
-                        </div>
-                      </div>
-
-                      {accountWeekdayMode === "custom" ? (
-                        <div className="space-y-2">
-                          <Label>自定义发送日</Label>
-                          <MultiSelect
-                            label="自定义发送日"
-                            options={WEEKDAYS.map((day) => ({
-                              value: String(day.value),
-                              label: `周${day.label}`,
-                            }))}
-                            value={(accountForm.weekdays ?? []).map(String)}
-                            onChange={(values) =>
-                              updateAccountForm({
-                                weekdays: values
-                                  .map(Number)
-                                  .sort((a, b) => a - b),
-                              })
-                            }
-                            placeholder="选择发送日"
-                            searchPlaceholder="搜索星期…"
-                            emptyText="暂无"
-                          />
-                          {(accountForm.weekdays ?? []).length === 0 ? (
-                            <p className="text-xs text-amber-600">至少选择一天。</p>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      <div className="grid gap-3 border-t pt-3 sm:grid-cols-2">
-                        <div className="space-y-2">
-                          <Label htmlFor="account-daily">每日上限</Label>
-                          <Input
-                            id="account-daily"
-                            type="number"
-                            min={0}
-                            max={500}
-                            value={accountForm.daily_limit ?? 0}
-                            onChange={(event) =>
-                              updateAccountForm({
-                                daily_limit: Math.min(
-                                  500,
-                                  Math.max(0, Number(event.target.value) || 0),
-                                ),
-                              })
-                            }
-                          />
-                          <p className="text-xs text-muted-foreground">
-                            0 表示不限制，仍受最小间隔和 SMTP 服务商限制。
-                          </p>
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="account-interval">最小间隔（秒）</Label>
-                          <Input
-                            id="account-interval"
-                            type="number"
-                            min={1}
-                            max={3600}
-                            value={accountForm.min_interval_seconds ?? 60}
-                            onChange={(event) =>
-                              updateAccountForm({
-                                min_interval_seconds: Math.max(
-                                  1,
-                                  Number(event.target.value) || 1,
-                                ),
-                              })
-                            }
-                          />
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between gap-3 border-t pt-3">
-                        <div>
-                          <Label htmlFor="account-auto-mark">发送成功后标记已联系</Label>
-                          <p className="text-xs text-muted-foreground">
-                            仅当达人合作状态仍为未联系时更新。
-                          </p>
-                        </div>
-                        <Switch
-                          id="account-auto-mark"
-                          checked={accountForm.auto_mark_contacted ?? true}
-                          onCheckedChange={(checked) =>
-                            updateAccountForm({ auto_mark_contacted: checked })
-                          }
-                        />
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-              </section>
+        {testSendAccount ? (
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>发送测试邮件</DialogTitle>
+              <DialogDescription>
+                使用 {testSendAccount.from_email} 的真实 SMTP 配置发送一封测试邮件。
+              </DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2">
+              <Label htmlFor="test-send-email">收件邮箱</Label>
+              <Input
+                id="test-send-email"
+                type="email"
+                value={testSendEmail}
+                onChange={(event) => setTestSendEmail(event.target.value)}
+                placeholder="name@example.com"
+                readOnly={!isAdmin}
+              />
+              <p className="text-xs text-muted-foreground">
+                {isAdmin
+                  ? "管理员可发送到任意邮箱；测试发送会真实投递。"
+                  : "普通成员仅可发送到该账号自己的发件邮箱。"}
+              </p>
             </div>
-          </div>
-
-          <div className="flex flex-col-reverse gap-2 border-t bg-muted/40 px-5 py-3 sm:flex-row sm:items-center sm:justify-end">
-            <p className="mr-auto hidden text-xs text-muted-foreground sm:block">
-              密码或客户端密钥只保存加密结果，保存后无法查看原文。
-            </p>
-            <Button variant="outline" onClick={closeAccountDialog}>
-              取消
-            </Button>
-            {!editingAccount ? (
+            <div className="flex justify-end gap-2">
               <Button
                 variant="outline"
-                onClick={() =>
-                  accountMutation.mutate({
-                    testAfterSave: true,
-                    sendTestTo: testRecipient.trim(),
-                  })
-                }
-                disabled={accountMutation.isPending || accountFormIncomplete}
+                onClick={() => {
+                  setTestSendAccount(null);
+                  setTestSendEmail("");
+                }}
+                disabled={testMutation.isPending}
               >
-                {accountMutation.isPending ? (
+                取消
+              </Button>
+              <Button
+                onClick={() => {
+                  if (!testSendAccount) return;
+                  testMutation.mutate({
+                    accountId: testSendAccount.id,
+                    sendTestTo: testSendEmail.trim(),
+                  });
+                }}
+                disabled={testMutation.isPending || !testSendEmail.trim()}
+              >
+                {testMutation.isPending ? (
                   <LoaderCircle className="animate-spin" />
                 ) : (
                   <Send />
                 )}
-                保存并测试
+                确认发送
               </Button>
-            ) : null}
-            <Button
-              onClick={() => accountMutation.mutate({})}
-              disabled={accountMutation.isPending || accountFormIncomplete}
-            >
-              {accountMutation.isPending ? (
-                <LoaderCircle className="animate-spin" />
-              ) : null}
-              保存
-            </Button>
-          </div>
-        </DialogContent>
+            </div>
+          </DialogContent>
+        ) : null}
       </Dialog>
     </Page>
   );

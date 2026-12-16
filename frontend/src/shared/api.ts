@@ -600,6 +600,11 @@ export const api = {
         body: JSON.stringify({ token, verify: true }),
       },
     ),
+  updateEmailPublicUrl: (publicUrl: string) =>
+    request<Settings>("/settings/email-public-url", {
+      method: "PUT",
+      body: JSON.stringify({ public_url: publicUrl }),
+    }),
   getEmailAccounts: () => request<{ items: EmailAccount[] }>("/email/accounts"),
   createEmailAccount: (payload: EmailAccountInput) =>
     request<EmailAccount>("/email/accounts", {

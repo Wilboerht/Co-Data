@@ -506,9 +506,72 @@ class ProviderTests(unittest.TestCase):
             provider.user("u-every")
             self.assertEqual(seen[0]["platform"], "xiaohongshu")
             self.assertEqual(seen[0]["action"], "search")
-            self.assertEqual(seen[0]["params"]["page_token"], "")
+            self.assertNotIn("page_token", seen[0]["params"])
+            with self.assertRaises(ValueError):
+                provider.resolve_links("https://www.douyin.com/user/demo")
         finally:
             provider.close()
+
+    def test_provider_documented_field_mapping(self) -> None:
+        xhs = normalize_user_platform(
+            "xhs",
+            {
+                "user_id": "u1",
+                "name": "creator",
+                "received_like_count": 120,
+                "received_collect_count": 30,
+                "posted_note_count": 12,
+                "verification_name": "????",
+                "profile_tags": ["??"],
+                "profile_url": "https://www.xiaohongshu.com/user/profile/u1",
+            },
+            "u1",
+        )
+        self.assertEqual(xhs["liked"], 120)
+        self.assertEqual(xhs["collected"], 30)
+        self.assertEqual(xhs["posted"], 12)
+        self.assertEqual(xhs["interaction"], 150)
+        self.assertIn("????", xhs["verify_info"])
+        self.assertIn("??", xhs["tags_json"])
+        douyin = normalize_user_platform(
+            "douyin",
+            {
+                "user_id": "123456",
+                "sec_user_id": "MS4wLjABAAAAsec",
+                "name": "creator",
+                "bio": "??",
+                "verification_label": "??",
+                "received_like_count": 50,
+                "posted_content_count": 9,
+                "profile_url": "https://www.douyin.com/user/MS4wLjABAAAAsec",
+            },
+            "123456",
+        )
+        self.assertEqual(douyin["user_id"], "MS4wLjABAAAAsec")
+        self.assertEqual(douyin["profile_url"], "https://www.douyin.com/user/MS4wLjABAAAAsec")
+        self.assertEqual(douyin["liked"], 50)
+        self.assertEqual(douyin["posted"], 9)
+        self.assertEqual(douyin["desc"], "??")
+        self.assertEqual(douyin["verify_info"], "??")
+        note, author = normalize_search_item_platform(
+            {
+                "workId": "n1",
+                "title": "??",
+                "workDesc": "??",
+                "authorId": "dy-handle",
+                "authorLink": "https://www.douyin.com/user/MS4wLjABAAAAauthor",
+                "authorUrl": "https://example.com/avatar.jpg",
+            },
+            "douyin",
+        )
+        self.assertEqual(note["note_id"], "n1")
+        self.assertEqual(author["profile_url"], "https://www.douyin.com/user/MS4wLjABAAAAauthor")
+        self.assertEqual(author["avatar"], "https://example.com/avatar.jpg")
+        ads_note, _ads_author = normalize_search_item_platform(
+            {"ads": {"note": {"id": "ad-note", "title": "????"}}},
+            "xhs",
+        )
+        self.assertEqual(ads_note["note_id"], "ad-note")
 
     def test_everyinfra_douyin_user_search(self) -> None:
         settings = Settings(host="", token="", output_dir=Path("data"))

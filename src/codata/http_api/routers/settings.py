@@ -9,6 +9,7 @@ from ..common import (
     DataflowTokenRequest,
     Depends,
     ENV_PATH,
+    EmailPublicUrlRequest,
     HTTPException,
     LEAD_IDENTITY_DEFS,
     LEAD_SOURCE_CODES,
@@ -259,6 +260,39 @@ def update_provider_token(
         details={"verified": verified},
     )
     return {**_settings_payload(include_paths=True), "balance": balance, "verified": verified}
+
+@router.put("/api/settings/email-public-url")
+@serialized_settings_update
+def update_email_public_url(
+    payload: EmailPublicUrlRequest,
+    request: Request,
+    admin: dict[str, Any] = Depends(require_admin),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    raw = (payload.public_url or "").strip().rstrip("/")
+    if raw and not valid_public_url(raw):
+        raise HTTPException(
+            400,
+            "请填写有效的 HTTPS 公网地址，例如 https://codata.example.com（不要包含路径、参数或账号密码）",
+        )
+    try:
+        set_key(str(ENV_PATH), "CODATA_PUBLIC_URL", raw, quote_mode="always")
+    except Exception as exc:
+        raise HTTPException(500, f"保存对外访问地址失败：{exc}") from exc
+    if raw:
+        os.environ["CODATA_PUBLIC_URL"] = raw
+    else:
+        os.environ.pop("CODATA_PUBLIC_URL", None)
+    set_settings(replace(get_settings(), public_url=raw))
+    db.audit(
+        admin["id"],
+        "settings.email_public_url_updated",
+        "email",
+        _client_ip(request),
+        request.headers.get("user-agent", ""),
+        details={"configured": bool(raw)},
+    )
+    return _settings_payload(include_paths=True)
 
 @router.get("/api/balance")
 def api_balance(

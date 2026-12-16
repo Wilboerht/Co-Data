@@ -17,7 +17,7 @@ from .auth import hash_password, normalize_username, validate_password, validate
 from .config import PROJECT_ROOT, load_settings, runtime_env_path
 from .db import Database, SCHEMA_VERSION
 from .diagnostics import config_warnings, status_report
-from .email_crypto import default_key_path, key_fingerprint, load_key
+from .email_crypto import EmailKeyError, default_key_path, key_fingerprint, load_key
 from .lead_identity import verify_lead_identity
 from .matching import backfill_matches
 from .platforms import load_registry
@@ -186,6 +186,14 @@ def _refresh_creators(
     print(f"完成：成功 {success}，失败 {failed}，预计消耗 {spent} token")
 
 
+def _email_key_fingerprint_file(path: Path) -> str:
+    try:
+        raw = load_key(path)
+    except EmailKeyError:
+        return ""
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
 def _sha256(path: Path) -> str:
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -273,11 +281,19 @@ def _verify_backup(source: Path) -> dict:
                         )
                     schema_version = manifest_schema
             backup_key = manifest.get("email_key_fingerprint") or ""
-            current_key = key_fingerprint() or ""
-            if backup_key and current_key and backup_key != current_key:
-                warnings.append(
-                    "备份的邮件加密密钥指纹与当前密钥不一致；恢复后需使用原密钥才能解密 SMTP 密码"
-                )
+            backup_key_file = source / "email.key"
+            if backup_key_file.is_file():
+                backup_key_on_disk = _email_key_fingerprint_file(backup_key_file)
+                if not backup_key_on_disk:
+                    errors.append("备份中的 email.key 不是有效的邮件加密密钥")
+                elif backup_key and backup_key_on_disk != backup_key:
+                    errors.append("备份中的 email.key 与 manifest 密钥指纹不一致")
+            else:
+                current_key = key_fingerprint() or ""
+                if backup_key and current_key and backup_key != current_key:
+                    warnings.append(
+                        "备份未包含邮件加密密钥且与当前密钥不一致，恢复后需使用原密钥才能解密 SMTP 密码"
+                    )
     else:
         warnings.append("备份没有 manifest.json，仅检查数据库完整性")
     if schema_version is not None and schema_version > SCHEMA_VERSION:
@@ -326,6 +342,7 @@ def _backup(
     project_root: Path = PROJECT_ROOT,
     runtime_env: Path | None = None,
     include_raw: bool = True,
+    email_key_path: Path | None = None,
 ) -> None:
     base = Path(out_dir).expanduser() if out_dir else settings.output_dir / "backups"
     if not base.is_absolute():
@@ -359,6 +376,12 @@ def _backup(
             if raw.is_dir():
                 shutil.copytree(raw, staging / "raw", dirs_exist_ok=True)
                 copied.append("raw")
+        key_file = email_key_path if email_key_path is not None else default_key_path()
+        backup_key_fingerprint = key_fingerprint()
+        if key_file.is_file():
+            shutil.copy2(key_file, staging / "email.key")
+            copied.append("email.key")
+            backup_key_fingerprint = _email_key_fingerprint_file(staging / "email.key")
         files = []
         for path in sorted(staging.rglob("*")):
             if not path.is_file() or path.name == "manifest.json":
@@ -376,7 +399,7 @@ def _backup(
             "schema_version": int(
                 db._conn.execute("PRAGMA user_version").fetchone()[0]
             ),
-            "email_key_fingerprint": key_fingerprint(),
+            "email_key_fingerprint": backup_key_fingerprint,
             "includes_raw": bool(include_raw and (settings.output_dir / "raw").is_dir()),
             "files": files,
         }
@@ -407,6 +430,7 @@ def _restore(
     yes: bool,
     project_root: Path = PROJECT_ROOT,
     runtime_env: Path | None = None,
+    email_key_path: Path | None = None,
 ) -> None:
     source_dir = Path(source).expanduser()
     report = _verify_backup(source_dir)
@@ -425,7 +449,7 @@ def _restore(
         print("备份校验通过（未写入任何数据）")
         return
     if not yes:
-        raise SystemExit("恢复会覆盖当前数据库、env、合作附件和邮件签名资源；确认后加 --yes")
+        raise SystemExit("恢复会覆盖当前数据库、env、合作附件、邮件签名资源和邮件加密密钥；确认后加 --yes")
     lock_path = settings.output_dir / ".codata-web.lock"
     if lock_path.is_file():
         try:
@@ -520,6 +544,23 @@ def _restore(
             os.replace(runtime_tmp, runtime_env)
             staged.append((runtime_env, runtime_old, None))
             print(f"已恢复: {runtime_env}")
+        key_src = source_dir / "email.key"
+        if key_src.is_file():
+            key_dest = email_key_path if email_key_path is not None else default_key_path()
+            key_dest.parent.mkdir(parents=True, exist_ok=True)
+            key_tmp = key_dest.with_name(f".{key_dest.name}.restore-tmp-{uuid.uuid4().hex[:8]}")
+            key_old = key_dest.with_name(f".{key_dest.name}.restore-old-{uuid.uuid4().hex[:8]}")
+            shutil.copy2(key_src, key_tmp)
+            try:
+                os.chmod(key_tmp, 0o600)
+            except OSError:
+                pass
+            _preserve_owner(key_tmp, key_dest, key_dest.parent)
+            if key_dest.exists():
+                os.replace(key_dest, key_old)
+            os.replace(key_tmp, key_dest)
+            staged.append((key_dest, key_old, None))
+            print(f"已恢复: {key_dest}")
         _preserve_owner(temp_db, target_db, settings.output_dir)
         for suffix in ("-wal", "-shm", "-journal"):
             (settings.output_dir / f"codata.sqlite{suffix}").unlink(missing_ok=True)
@@ -583,6 +624,7 @@ def _backup_drill(
             yes=True,
             project_root=restore_root,
             runtime_env=restore_data / "runtime.env",
+            email_key_path=restore_root / "email.key",
         )
         with Database(restore_data) as restored:
             ok, detail, version = _db_integrity(restore_data / "codata.sqlite")
@@ -635,7 +677,7 @@ def _config_check(settings) -> None:
         f"{'已初始化 ' + (fingerprint or '') if fingerprint else '未初始化'}"
     )
     if fingerprint is None:
-        print("提示: 使用自动发件前运行 codata-admin email-key --init")
+        print("提示: 首次保存发件账号时会自动生成密钥；如已有账号请恢复原密钥文件")
     enabled = {"1", "true", "yes", "on"}
     print(
         "SMTP 内网地址: "

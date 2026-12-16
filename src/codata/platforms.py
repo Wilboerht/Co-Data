@@ -434,7 +434,11 @@ def load_registry(
             base_url=base_url,
             api_key=api_key,
             allowed_hosts=allowed,
-            auth_header=str(item.get("auth_header") or "Authorization"),
+            auth_header=str(
+                item.get("auth_header")
+                if item.get("auth_header") is not None
+                else "Authorization"
+            ),
             auth_prefix=str(item.get("auth_prefix") or ""),
             auth_query=auth_query,
             success_codes=success_codes,
@@ -444,7 +448,11 @@ def load_registry(
             balance_token_rate=_decimal(
                 item.get("balance_token_rate", 0), f"{provider_id}.balance_token_rate"
             ),
-            timeout=float(os.getenv("CODATA_PROVIDER_TIMEOUT", settings.timeout)),
+            timeout=float(
+                os.getenv("CODATA_PROVIDER_TIMEOUT")
+                or item.get("timeout")
+                or settings.timeout
+            ),
             retries=max(1, int(os.getenv("CODATA_PROVIDER_RETRY", settings.retries))),
             delay=max(0.0, float(os.getenv("CODATA_PROVIDER_DELAY", settings.delay))),
         )

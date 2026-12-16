@@ -969,15 +969,19 @@ def start_email_worker(settings: Settings) -> None:
         while True:
             now = utc_now()
             try:
-                if not valid_public_url(settings.public_url):
-                    time.sleep(TICK_SECONDS)
-                    continue
                 if not db.renew_email_worker(owner, now=now):
                     if not db.acquire_email_worker(
                         owner, now=now, stale_seconds=WORKER_STALE_SECONDS
                     ):
                         time.sleep(TICK_SECONDS)
                         continue
+                if not valid_public_url(settings.public_url):
+                    try:
+                        db.record_email_worker_tick(owner)
+                    except Exception:
+                        logger.exception("email worker heartbeat update failed")
+                    time.sleep(TICK_SECONDS)
+                    continue
                 stats = run_once(
                     db,
                     cooldown_days=settings.email_cooldown_days,

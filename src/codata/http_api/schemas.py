@@ -174,6 +174,9 @@ class RnoteTokenRequest(BaseModel):
     token: str = Field(min_length=1, max_length=4000)
     verify: bool = True
 
+class EmailPublicUrlRequest(BaseModel):
+    public_url: str = Field(default="", max_length=500)
+
 class ProviderTokenRequest(BaseModel):
     token: str = Field(min_length=1, max_length=4000)
     verify: bool = True
@@ -210,15 +213,15 @@ class EmailAccountCreateRequest(BaseModel):
     from_name: str = Field(default="", max_length=80)
     from_email: str = Field(min_length=3, max_length=254)
     reply_to: str = Field(default="", max_length=254)
-    host: str = Field(min_length=1, max_length=253)
-    port: int = Field(ge=1, le=65535)
-    security: str = Field(default="starttls", max_length=20)
-    username: str = Field(min_length=1, max_length=200)
+    host: str = Field(default="smtp.qiye.aliyun.com", min_length=1, max_length=253)
+    port: int = Field(default=465, ge=1, le=65535)
+    security: str = Field(default="ssl", max_length=20)
+    username: str = Field(default="", max_length=200)
     password: str = Field(min_length=1, max_length=500)
     auth_method: str = Field(default="password", max_length=30)
     oauth_tenant_id: str = Field(default="", max_length=100)
     oauth_client_id: str = Field(default="", max_length=100)
-    daily_limit: int = Field(default=20, ge=0, le=500)
+    daily_limit: int = Field(default=0, ge=0, le=500)
     min_interval_seconds: int = Field(default=60, ge=1, le=3600)
     template_subject: str = Field(default="", max_length=200)
     template_body: str = Field(default="", max_length=20000)
@@ -229,7 +232,7 @@ class EmailAccountCreateRequest(BaseModel):
     window_end: str = Field(default="18:00", max_length=5)
     weekdays: list[int] = Field(default_factory=lambda: [1, 2, 3, 4, 5])
     jitter_seconds: int = Field(default=30, ge=0, le=600)
-    auto_mark_contacted: bool = False
+    auto_mark_contacted: bool = True
 
 class EmailAccountUpdateRequest(BaseModel):
     label: str | None = Field(None, max_length=80)

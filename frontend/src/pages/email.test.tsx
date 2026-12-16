@@ -94,6 +94,7 @@ vi.mock("@/shared/api", () => ({
     updateEmailAccount: vi.fn(),
     testEmailAccount: vi.fn(),
     getEmailSignature: vi.fn(),
+    updateEmailPublicUrl: vi.fn(),
   },
 }));
 
@@ -176,6 +177,42 @@ describe("EmailPage", () => {
       sent_test: true,
     });
     vi.mocked(api.getEmailSignature).mockResolvedValue(signature);
+    vi.mocked(api.updateEmailPublicUrl).mockResolvedValue({
+      platforms: [],
+      email_public_url: "https://mail.example.com",
+      email_public_url_valid: true,
+    } as never);
+  });
+
+  it("lets an admin configure the public URL from the readiness card", async () => {
+    currentUser = { id: 1, role: "admin", can_collect: true, can_send_email: true };
+    vi.mocked(api.getSettings).mockResolvedValue({
+      platforms: [],
+      email_public_url: "",
+      email_public_url_valid: false,
+    } as never);
+    const user = userEvent.setup();
+    renderPage();
+
+    const input = await screen.findByLabelText("公网地址");
+    expect(input).toHaveValue("");
+    await user.type(input, "https://mail.example.com");
+    await user.click(screen.getByRole("button", { name: "保存地址" }));
+    await vi.waitFor(() => {
+      expect(api.updateEmailPublicUrl).toHaveBeenCalledWith("https://mail.example.com");
+    });
+  });
+
+  it("sends a test email directly from the account row", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "发件账号" }));
+    await user.click(await screen.findByRole("button", { name: "发送测试" }));
+    expect(await screen.findByLabelText("收件邮箱")).toHaveValue("ops@example.com");
+    await user.click(screen.getByRole("button", { name: "确认发送" }));
+    await vi.waitFor(() => {
+      expect(api.testEmailAccount).toHaveBeenCalledWith(1, "ops@example.com");
+    });
   });
 
   it("edits Reply-To and shows Microsoft OAuth settings", async () => {
@@ -198,31 +235,30 @@ describe("EmailPage", () => {
     );
   }, 10000);
 
-  it("saves a new account and sends the optional test email", async () => {
+  it("saves a new Aliyun account with only email and client password", async () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("tab", { name: "发件账号" }));
     await user.click(await screen.findByRole("button", { name: "添加账号" }));
 
+    expect(screen.queryByLabelText("SMTP 主机")).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("发件邮箱"), "sender@example.com");
-    await user.type(screen.getByLabelText("SMTP 主机"), "smtp.example.com");
-    await user.type(screen.getByLabelText("SMTP 用户名"), "sender@example.com");
-    await user.type(screen.getByLabelText("密码 / 授权码"), "secret");
-    await user.type(
-      screen.getByLabelText("测试收件邮箱（可选）"),
-      "owner@example.com",
-    );
+    await user.type(screen.getByLabelText("客户端专用密码 / 授权码"), "secret");
     await user.click(screen.getByRole("button", { name: "保存并测试" }));
 
     await vi.waitFor(() => {
       expect(api.createEmailAccount).toHaveBeenCalledWith(
         expect.objectContaining({
           from_email: "sender@example.com",
-          host: "smtp.example.com",
+          host: "smtp.qiye.aliyun.com",
+          port: 465,
+          security: "ssl",
           username: "sender@example.com",
+          auth_method: "password",
+          password: "secret",
         }),
       );
-      expect(api.testEmailAccount).toHaveBeenCalledWith(1, "owner@example.com");
+      expect(api.testEmailAccount).toHaveBeenCalledWith(1, "");
     });
   }, 15000);
 

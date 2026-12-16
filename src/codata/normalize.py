@@ -360,6 +360,8 @@ def normalize_rnote_user(payload: Any, user_id: str = "") -> dict[str, Any]:
         result.get("fans"),
         result.get("fans_count"),
         result.get("fansCount"),
+        result.get("follower_count"),
+        data.get("follower_count"),
     )
     avatar_values = (
         result.get("image"),
@@ -428,7 +430,13 @@ def normalize_rnote_user(payload: Any, user_id: str = "") -> dict[str, Any]:
             result.get("verified"),
             data.get("verify_info"),
         ),
-        "profile_url": profile_url(resolved_id),
+        "profile_url": first_str(
+            data.get("share_link"),
+            result.get("share_link"),
+            data.get("profile_url"),
+            result.get("profile_url"),
+        )
+        or profile_url(resolved_id),
         "fetched_at": utc_now(),
         "raw_json": json.dumps(data, ensure_ascii=False),
     }

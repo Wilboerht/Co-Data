@@ -51,7 +51,7 @@ def status_report(db: Database, settings: Settings) -> dict[str, Any]:
     email_accounts = db.count_email_accounts()
     if email_accounts and not valid_public_url(settings.public_url):
         warnings.append(
-            "CODATA_PUBLIC_URL 未配置或格式无效：自动邮件发送已禁用，请配置 http/https 公网地址后重启服务"
+            "对外访问地址（CODATA_PUBLIC_URL）未配置或格式无效：自动邮件发送已禁用，请管理员在「自动发件」页面配置，或在 .env 设置后重启服务"
         )
     return {
         "database": str(db_path),

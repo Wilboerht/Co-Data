@@ -101,7 +101,7 @@ def send_email_outbox(
     if not valid_public_url(settings.public_url):
         raise HTTPException(
             400,
-            "请在 .env 配置有效的 CODATA_PUBLIC_URL（http/https 公网地址）后再发送",
+            "自动发件尚未就绪：请管理员在「自动发件」页面配置对外访问地址后再发送",
         )
     template = (
         _template_for_actor(db, payload.template_id, actor)
@@ -276,7 +276,7 @@ def resume_email_campaign_route(
     if not valid_public_url(settings.public_url):
         raise HTTPException(
             400,
-            "请在 .env 配置有效的 CODATA_PUBLIC_URL（http/https 公网地址）后再恢复活动",
+            "自动发件尚未就绪：请管理员在「自动发件」页面配置对外访问地址后再恢复活动",
         )
     try:
         changed = db.resume_email_campaign(campaign_id)
@@ -312,10 +312,20 @@ def email_worker_status(
         except ValueError:
             stale = True
     state.pop("owner", None)
+    public_url_configured = valid_public_url(settings.public_url)
+    if not public_url_configured:
+        worker_state = "waiting_for_public_url"
+    elif stale:
+        worker_state = "stale"
+    elif str(state.get("last_error") or "").strip():
+        worker_state = "error"
+    else:
+        worker_state = "running"
     return {
         **state,
         "stale": stale,
-        "public_url_configured": valid_public_url(settings.public_url),
+        "public_url_configured": public_url_configured,
+        "state": worker_state,
     }
 
 

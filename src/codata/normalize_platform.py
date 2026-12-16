@@ -95,7 +95,7 @@ def _first_present(mapping: dict[str, Any], *keys: str) -> Any:
 def _unwrap_any(value: Any, depth: int = 0) -> dict[str, Any]:
     if depth > 4 or not isinstance(value, dict):
         return {}
-    for key in ("note", "note_card", "noteCard", "aweme_info", "awemeInfo", "work", "item", "card", "data"):
+    for key in ("note", "note_card", "noteCard", "aweme_info", "awemeInfo", "work", "item", "card", "ads", "data"):
         nested = value.get(key)
         if isinstance(nested, dict):
             found = _unwrap_any(nested, depth + 1)
@@ -175,19 +175,19 @@ def _author_id(item: dict[str, Any], user: dict[str, Any], platform: str) -> str
             user.get("secUid"),
             user.get("sec_user_id"),
             user.get("secUserId"),
-            user.get("uid"),
-            user.get("user_id"),
-            user.get("userId"),
             item.get("sec_uid"),
             item.get("secUid"),
             item.get("sec_user_id"),
             item.get("author_sec_uid"),
-            item.get("authorId"),
             item.get("author_id"),
-            item.get("author_uid"),
-            item.get("uid"),
+            user.get("user_id"),
+            user.get("userId"),
+            user.get("uid"),
             item.get("user_id"),
             item.get("userId"),
+            item.get("uid"),
+            item.get("author_uid"),
+            item.get("authorId"),
         )
     return _id_str(
         user.get("userid"),
@@ -215,16 +215,26 @@ def _avatar(item: dict[str, Any], user: dict[str, Any]) -> str:
         user.get("avatarMedium"),
         user.get("avatar_larger"),
         user.get("avatarLarger"),
+        user.get("image"),
+        user.get("images"),
+        user.get("imageb"),
         item.get("author_avatar_url"),
         item.get("authorAvatar"),
         item.get("accountAvatar"),
         item.get("authorUrl"),
+        item.get("avatar_url"),
+        item.get("avatarUrl"),
         item.get("avatar"),
+        item.get("image"),
+        item.get("images"),
+        item.get("imageb"),
     ):
+        if isinstance(value, list) and value:
+            value = value[0]
         if isinstance(value, str) and value.strip():
             return value.strip()
         if isinstance(value, dict):
-            url = first_str(value.get("url"), value.get("uri"))
+            url = first_str(value.get("url"), value.get("uri"), value.get("url_default"))
             if url:
                 return url
             urls = value.get("url_list") or value.get("urlList")
@@ -235,11 +245,27 @@ def _avatar(item: dict[str, Any], user: dict[str, Any]) -> str:
 
 def _hashtags(item: dict[str, Any]) -> list[str]:
     tags = note_hashtags(item)
-    for value in (item.get("hashtags"), item.get("tag_list"), item.get("tagList"), item.get("topics")):
+    for value in (
+        item.get("hashtags"),
+        item.get("tag_list"),
+        item.get("tagList"),
+        item.get("topics"),
+        item.get("topic_tags"),
+        item.get("cha_list"),
+    ):
         if not isinstance(value, list):
             continue
         for tag in value:
-            name = first_str(tag.get("name"), tag.get("title")) if isinstance(tag, dict) else first_str(tag)
+            name = (
+                first_str(
+                    tag.get("name"),
+                    tag.get("title"),
+                    tag.get("cha_name"),
+                    tag.get("chaName"),
+                )
+                if isinstance(tag, dict)
+                else first_str(tag)
+            )
             if name and name not in tags:
                 tags.append(name)
     return tags[:20]
@@ -285,6 +311,7 @@ def normalize_search_item_platform(
         raw.get("text"),
         raw.get("workDesc"),
         raw.get("workContent"),
+        raw.get("summary"),
     )
     if not title and desc:
         title = desc.splitlines()[0][:80]
@@ -295,6 +322,7 @@ def normalize_search_item_platform(
         raw.get("workType"),
         raw.get("media_type"),
         raw.get("post_type"),
+        raw.get("content_type"),
     )
     published_at = as_timestamp(
         raw.get("published_at")
@@ -356,7 +384,12 @@ def normalize_search_item_platform(
             "workSharedCount",
             "share",
         ),
-        "url": first_str(raw.get("url"), raw.get("workUrl"), raw.get("share_url"))
+        "url": first_str(
+            raw.get("url"),
+            raw.get("workUrl"),
+            raw.get("share_url"),
+            raw.get("note_url"),
+        )
         or note_url(platform, note_id),
         "hashtags": json.dumps(_hashtags(raw), ensure_ascii=False),
         "raw_json": json.dumps(item, ensure_ascii=False),
@@ -393,6 +426,7 @@ def normalize_search_item_platform(
             "avatar": _avatar(raw, user),
             "profile_url": first_str(
                 raw.get("author_url"),
+                raw.get("authorLink"),
                 user.get("url"),
                 user.get("profile_url"),
                 raw.get("url") if platform == "zhihu" else "",
@@ -469,6 +503,7 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
                 "likedCount",
                 "like_collect_count",
                 "likeCollectCount",
+                "received_like_count",
                 "accountLikes",
             )
         ),
@@ -492,6 +527,8 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
                 "post_count",
                 "postCount",
                 "accountTotalWorks",
+                "posted_note_count",
+                "ndiscovery",
                 "video_count",
             )
         ),
@@ -504,6 +541,7 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
                         "liked",
                         "liked_count",
                         "like_count",
+                        "received_like_count",
                         "accountLikes",
                     )
                 )
@@ -516,6 +554,7 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
                         "collected",
                         "collected_count",
                         "collect_count",
+                        "received_collect_count",
                         "accountCollectes",
                     )
                 )
@@ -528,10 +567,12 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
                     "liked",
                     "liked_count",
                     "like_count",
+                    "received_like_count",
                     "accountLikes",
                     "collected",
                     "collected_count",
                     "collect_count",
+                    "received_collect_count",
                     "accountCollectes",
                 )
             )
@@ -544,14 +585,30 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
             merged.get("signature"),
             merged.get("accountDesc"),
         ),
-        "tags_json": json.dumps([], ensure_ascii=False),
+        "tags_json": json.dumps(
+            [
+                str(item)
+                for item in (merged.get("profile_tags") or merged.get("tags") or [])
+                if str(item).strip()
+            ],
+            ensure_ascii=False,
+        ),
         "ip_location": first_str(
             merged.get("ip_location"),
             merged.get("ipLocation"),
             merged.get("city"),
         ),
-        "verify_info": first_str(merged.get("verify_info"), merged.get("verifyInfo")),
-        "profile_url": profile_url("xhs", resolved),
+        "verify_info": first_str(
+            merged.get("verify_info"),
+            merged.get("verifyInfo"),
+            merged.get("red_official_verify_content"),
+            merged.get("verification_name"),
+            merged.get("verification_category"),
+        ),
+        "profile_url": first_str(
+            merged.get("profile_url"), merged.get("profileUrl")
+        )
+        or profile_url("xhs", resolved),
         "fetched_at": utc_now(),
         "raw_json": json.dumps(data, ensure_ascii=False),
     }
@@ -581,9 +638,11 @@ def normalize_douyin_user(payload: Any, user_id: str = "") -> dict[str, Any]:
     resolved = first_str(
         merged.get("sec_uid"),
         merged.get("secUid"),
-        merged.get("uid"),
+        merged.get("sec_user_id"),
+        merged.get("secUserId"),
         merged.get("user_id"),
         merged.get("userId"),
+        merged.get("uid"),
         merged.get("unique_id"),
         merged.get("uniqueId"),
         user_id,
@@ -597,6 +656,7 @@ def normalize_douyin_user(payload: Any, user_id: str = "") -> dict[str, Any]:
             "like_count",
             "liked_count",
             "likedCount",
+            "received_like_count",
         )
     )
     collected = as_optional_int(
@@ -643,6 +703,7 @@ def normalize_douyin_user(payload: Any, user_id: str = "") -> dict[str, Any]:
                 "awemeCount",
                 "video_count",
                 "accountTotalWorks",
+                "posted_content_count",
                 "videoCount",
             )
         ),
@@ -652,6 +713,7 @@ def normalize_douyin_user(payload: Any, user_id: str = "") -> dict[str, Any]:
             merged.get("desc"),
             merged.get("description"),
             merged.get("accountDesc"),
+            merged.get("bio"),
         ),
         "tags_json": json.dumps([], ensure_ascii=False),
         "ip_location": first_str(
@@ -664,8 +726,13 @@ def normalize_douyin_user(payload: Any, user_id: str = "") -> dict[str, Any]:
             merged.get("verifyInfo"),
             merged.get("custom_verify"),
             merged.get("enterprise_verify_reason"),
+            merged.get("verify_reason"),
+            merged.get("verification_label"),
         ),
-        "profile_url": profile_url("douyin", resolved),
+        "profile_url": first_str(
+            merged.get("profile_url"), merged.get("profileUrl")
+        )
+        or profile_url("douyin", resolved),
         "fetched_at": utc_now(),
         "raw_json": json.dumps(data, ensure_ascii=False),
     }
@@ -822,17 +889,30 @@ def normalize_user_search_item_platform(
                 break
         if not updated:
             break
-    user_id = first_str(
-        raw.get("user_id"),
-        raw.get("userId"),
-        raw.get("sec_uid"),
-        raw.get("secUid"),
-        raw.get("sec_user_id"),
-        raw.get("secUserId"),
-        raw.get("userid"),
-        raw.get("uid"),
-        raw.get("id"),
-    )
+    if platform == "douyin":
+        user_id = first_str(
+            raw.get("sec_uid"),
+            raw.get("secUid"),
+            raw.get("sec_user_id"),
+            raw.get("secUserId"),
+            raw.get("user_id"),
+            raw.get("userId"),
+            raw.get("userid"),
+            raw.get("uid"),
+            raw.get("id"),
+        )
+    else:
+        user_id = first_str(
+            raw.get("user_id"),
+            raw.get("userId"),
+            raw.get("sec_uid"),
+            raw.get("secUid"),
+            raw.get("sec_user_id"),
+            raw.get("secUserId"),
+            raw.get("userid"),
+            raw.get("uid"),
+            raw.get("id"),
+        )
     red_id = first_str(
         raw.get("red_id"),
         raw.get("redId"),

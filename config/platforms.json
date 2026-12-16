@@ -48,7 +48,8 @@
       "auth_prefix": "Bearer ",
       "success_codes": [],
       "balance_path": "/api/v1/account",
-      "balance_currency": "USD"
+      "balance_currency": "USD",
+      "timeout": 90
     },
     "tikhub": {
       "label": "TikHub",
@@ -83,7 +84,8 @@
       "auth_query": "token",
       "success_codes": [
         0
-      ]
+      ],
+      "timeout": 90
     },
     "socialdatax": {
       "label": "SocialDataX",
@@ -152,23 +154,28 @@
             "path": "/api/v2/crawler/user/info",
             "cost": "0.01",
             "currency": "USD"
+          },
+          "user_search": {
+            "path": "/api/v2/crawler/search/users",
+            "cost": "0.01",
+            "currency": "USD"
           }
         },
         "everyinfra": {
           "enabled": true,
           "search": {
             "path": "/api/v1/social",
-            "cost": "0.00556",
+            "cost": "0.005556",
             "currency": "USD"
           },
           "user": {
             "path": "/api/v1/social",
-            "cost": "0.00556",
+            "cost": "0.005556",
             "currency": "USD"
           },
           "user_search": {
             "path": "/api/v1/social",
-            "cost": "0.00556",
+            "cost": "0.005556",
             "currency": "USD"
           }
         },
@@ -207,6 +214,11 @@
             "path": "/api/xiaohongshu/search-user/v2",
             "cost": "0.01",
             "currency": "USD"
+          },
+          "share_link": {
+            "path": "/api/xiaohongshu/share-url-transfer/v1",
+            "cost": "0.01",
+            "currency": "USD"
           }
         },
         "socialdatax": {
@@ -238,6 +250,11 @@
           },
           "user": {
             "path": "/story/api/xhsUser/queryAccountDetail",
+            "cost": "0.04",
+            "currency": "CNY"
+          },
+          "user_search": {
+            "path": "/story/api/xhsUser/searchUser",
             "cost": "0.04",
             "currency": "CNY"
           }

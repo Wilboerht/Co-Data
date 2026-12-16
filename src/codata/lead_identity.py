@@ -454,26 +454,50 @@ def resolve_lead_identity(
             kind = _candidate_kind(platform, candidate)
         if kind == "short_link":
             if platform == "xhs":
-                if not getattr(provider, "supports_share_text_profile", False):
+                use_share_text = bool(
+                    getattr(provider, "supports_share_text_profile", False)
+                )
+                use_resolve = bool(
+                    getattr(provider, "supports_share_link", False)
+                )
+                if not use_share_text and not use_resolve:
                     result.update(
                         status="not_found",
                         note="当前服务商不支持解析小红书短链，请粘贴完整主页链接",
                     )
                     return result
                 try:
-                    payload = call_provider(
-                        db,
-                        provider,
-                        "user",
-                        lambda: provider.user("", short_link),
-                        params={"share_text": short_link},
-                        round_id=round_id,
-                        label=f"lead{lead_id}_share_link_{provider_id}",
-                    )
-                    card = provider.normalize_user(payload, "")
-                    resolved_value = str(card.get("user_id") or "")
+                    if use_share_text:
+                        payload = call_provider(
+                            db,
+                            provider,
+                            "user",
+                            lambda: provider.user("", short_link),
+                            params={"share_text": short_link},
+                            round_id=round_id,
+                            label=f"lead{lead_id}_share_link_{provider_id}",
+                        )
+                        card = provider.normalize_user(payload, "")
+                        resolved_value = str(card.get("user_id") or "")
+                    else:
+                        resolved = call_provider(
+                            db,
+                            provider,
+                            "share_link",
+                            lambda: provider.resolve_share_link(short_link),
+                            params={"url": short_link},
+                            round_id=round_id,
+                            label=f"lead{lead_id}_resolve_share_link_{provider_id}",
+                        )
+                        if not isinstance(resolved, dict) or str(
+                            resolved.get("kind") or ""
+                        ) != "user":
+                            raise ValueError("短链未指向小红书用户主页")
+                        resolved_value = str(resolved.get("id") or "")
                 except Exception as exc:
-                    estimated = provider_call_cost(provider, "user")
+                    estimated = provider_call_cost(
+                        provider, "user" if use_share_text else "share_link"
+                    )
                     result.update(
                         status="error",
                         note=str(exc)[:500],
@@ -490,7 +514,9 @@ def resolve_lead_identity(
                     return result
                 candidate = resolved_value
                 result["resolution"] = "short_link"
-                link_cost = provider_call_cost(provider, "user")
+                link_cost = provider_call_cost(
+                    provider, "user" if use_share_text else "share_link"
+                )
                 total_cost += int(link_cost.get("tokens") or 0)
                 total_native += float(link_cost.get("native") or 0)
                 total_estimated += int(link_cost.get("tokens") or 0)

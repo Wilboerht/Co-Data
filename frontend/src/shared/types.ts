@@ -634,6 +634,7 @@ export interface EmailWorkerStatus {
   failed_recipients: number;
   stale: boolean;
   public_url_configured: boolean;
+  state?: "running" | "stale" | "error" | "waiting_for_public_url" | string;
 }
 
 export interface EmailSuppression {

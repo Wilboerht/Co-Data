@@ -1758,7 +1758,8 @@ class ApiTests(unittest.TestCase):
             account_id = account["id"]
             self.assertTrue(account["has_password"])
             self.assertTrue(account["can_manage"])
-            self.assertEqual(account["daily_limit"], 20)
+            self.assertEqual(account["daily_limit"], 0)
+            self.assertTrue(account["auto_mark_contacted"])
             self.assertNotIn("password", account)
             self.assertNotIn("password_encrypted", account)
 
@@ -1907,6 +1908,34 @@ class ApiTests(unittest.TestCase):
                 headers=member_headers,
             )
             self.assertEqual(forbidden.status_code, 403, forbidden.text)
+        finally:
+            if old_key is None:
+                os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
+            else:
+                os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
+            key_tmp.cleanup()
+
+    def test_email_account_defaults_to_aliyun_enterprise(self) -> None:
+        import tempfile as _tempfile
+
+        key_tmp = _tempfile.TemporaryDirectory()
+        old_key = os.environ.get("CODATA_EMAIL_KEY_FILE")
+        os.environ["CODATA_EMAIL_KEY_FILE"] = str(Path(key_tmp.name) / "email.key")
+        try:
+            created = self.client.post(
+                "/api/email/accounts",
+                json={"from_email": "sender@example.com", "password": "secret"},
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            account = created.json()
+            self.assertEqual(account["host"], "smtp.qiye.aliyun.com")
+            self.assertEqual(account["port"], 465)
+            self.assertEqual(account["security"], "ssl")
+            self.assertEqual(account["username"], "sender@example.com")
+            self.assertEqual(account["auth_method"], "password")
+            self.assertEqual(account["daily_limit"], 0)
+            self.assertTrue(account["auto_mark_contacted"])
+            self.assertTrue(account["has_password"])
         finally:
             if old_key is None:
                 os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
@@ -2242,6 +2271,54 @@ class ApiTests(unittest.TestCase):
                 os.environ.pop("DATAFLOW_TOKEN", None)
             else:
                 os.environ["DATAFLOW_TOKEN"] = old_token
+
+    def test_update_email_public_url(self) -> None:
+        env_path = Path(self.tmp.name) / ".env"
+        old_env_path = api_server.ENV_PATH
+        old_settings = api_server.settings
+        old_public_url = os.environ.get("CODATA_PUBLIC_URL")
+        api_server.ENV_PATH = env_path
+        api_server.settings = replace(self.settings, public_url="")
+        try:
+            invalid = self.client.put(
+                "/api/settings/email-public-url",
+                json={"public_url": "http://127.0.0.1:8900"},
+            )
+            self.assertEqual(invalid.status_code, 400)
+
+            waiting = self.client.get("/api/email/worker-status")
+            self.assertEqual(waiting.status_code, 200, waiting.text)
+            self.assertEqual(waiting.json()["state"], "waiting_for_public_url")
+            self.assertFalse(waiting.json()["public_url_configured"])
+
+            saved = self.client.put(
+                "/api/settings/email-public-url",
+                json={"public_url": " https://mail.example.com/ "},
+            )
+            self.assertEqual(saved.status_code, 200, saved.text)
+            payload = saved.json()
+            self.assertEqual(payload["email_public_url"], "https://mail.example.com")
+            self.assertTrue(payload["email_public_url_valid"])
+            self.assertEqual(api_server.settings.public_url, "https://mail.example.com")
+            self.assertEqual(os.environ.get("CODATA_PUBLIC_URL"), "https://mail.example.com")
+            self.assertIn("CODATA_PUBLIC_URL", env_path.read_text(encoding="utf-8"))
+
+            cleared = self.client.put(
+                "/api/settings/email-public-url",
+                json={"public_url": ""},
+            )
+            self.assertEqual(cleared.status_code, 200, cleared.text)
+            self.assertEqual(cleared.json()["email_public_url"], "")
+            self.assertFalse(cleared.json()["email_public_url_valid"])
+            self.assertEqual(api_server.settings.public_url, "")
+            self.assertIsNone(os.environ.get("CODATA_PUBLIC_URL"))
+        finally:
+            api_server.ENV_PATH = old_env_path
+            api_server.settings = old_settings
+            if old_public_url is None:
+                os.environ.pop("CODATA_PUBLIC_URL", None)
+            else:
+                os.environ["CODATA_PUBLIC_URL"] = old_public_url
 
     def test_round_archive_and_safe_purge(self) -> None:
         impact = self.client.get(f"/api/rounds/{self.round_id}/impact")

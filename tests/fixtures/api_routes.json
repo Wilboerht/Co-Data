@@ -667,6 +667,12 @@
     ]
   },
   {
+    "path": "/api/settings/email-public-url",
+    "methods": [
+      "PUT"
+    ]
+  },
+  {
     "path": "/api/settings/rnote-token",
     "methods": [
       "PUT"

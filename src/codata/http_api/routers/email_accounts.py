@@ -59,9 +59,12 @@ def create_email_account(
         raise HTTPException(400, "未启用明文 SMTP，请使用 SSL 或 STARTTLS")
     if scope == "shared" and actor.get("role") != "admin":
         raise HTTPException(403, "只有管理员可以创建共享发件账号")
+    data = payload.model_dump()
+    if not str(data.get("username") or "").strip():
+        data["username"] = str(data.get("from_email") or "").strip()
     try:
-        validate_microsoft_oauth_account(payload.model_dump())
-        validate_from_identity(payload.model_dump())
+        validate_microsoft_oauth_account(data)
+        validate_from_identity(data)
     except EmailSendError as exc:
         raise HTTPException(400, str(exc)) from exc
     try:
@@ -80,7 +83,7 @@ def create_email_account(
             host=payload.host,
             port=payload.port,
             security=payload.security,
-            username=payload.username,
+            username=data["username"],
             password_encrypted=token,
             key_fingerprint=key_fingerprint() or "",
             daily_limit=payload.daily_limit,
