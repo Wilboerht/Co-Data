@@ -7,6 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from codata.email_signature import compose_email_bodies
+from codata.email_templates import render_template
 
 
 class EmailSignatureTests(unittest.TestCase):
@@ -53,6 +54,13 @@ class EmailSignatureTests(unittest.TestCase):
         self.assertNotIn("background:#f5f5f4", html_body)
         self.assertNotIn("border-radius:12px", html_body)
         self.assertNotIn("max-width:600px", html_body)
+
+    def test_empty_sender_labels_are_removed_from_rendered_template(self) -> None:
+        rendered = render_template(
+            "Hi {{nickname}},\n\nWeChat:\n微信：{{sender_wechat}}\n\nThanks",
+            {"nickname": "Mia", "sender_wechat": ""},
+        )
+        self.assertEqual(rendered, "Hi Mia,\n\nThanks")
 
     def test_disabled_signature_keeps_text_only(self) -> None:
         text, html_body = compose_email_bodies(

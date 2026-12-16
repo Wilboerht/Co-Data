@@ -19,6 +19,12 @@ TEMPLATE_VARIABLES = (
 )
 
 
+EMPTY_LABEL_LINE = re.compile(
+    r"^\s*(?:WeChat|Wechat|微信|Weixin|电话|手机|Tel|Phone|Title|职位)\s*[:：]?\s*$",
+    re.IGNORECASE,
+)
+
+
 def render_template(text: str, context: dict[str, Any]) -> str:
     def replace(match: re.Match[str]) -> str:
         key = match.group(1)
@@ -27,7 +33,12 @@ def render_template(text: str, context: dict[str, Any]) -> str:
         value = context.get(key)
         return "" if value is None else str(value)
 
-    return VARIABLE_PATTERN.sub(replace, str(text or ""))
+    rendered = VARIABLE_PATTERN.sub(replace, str(text or ""))
+    lines = rendered.splitlines()
+    if not lines:
+        return ""
+    cleaned = [line for line in lines if not EMPTY_LABEL_LINE.match(line)]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned))
 
 
 def creator_context(creator: dict[str, Any]) -> dict[str, Any]:
