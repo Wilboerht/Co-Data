@@ -342,6 +342,12 @@
     ]
   },
   {
+    "path": "/api/email/template/test-send",
+    "methods": [
+      "POST"
+    ]
+  },
+  {
     "path": "/api/email/templates",
     "methods": [
       "GET"

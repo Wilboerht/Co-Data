@@ -1560,6 +1560,74 @@ class ApiTests(unittest.TestCase):
                 os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
             key_tmp.cleanup()
 
+    def test_email_template_test_send(self) -> None:
+        import tempfile as _tempfile
+        from unittest.mock import patch as _patch
+
+        key_tmp = _tempfile.TemporaryDirectory()
+        old_key = os.environ.get("CODATA_EMAIL_KEY_FILE")
+        os.environ["CODATA_EMAIL_KEY_FILE"] = str(Path(key_tmp.name) / "email.key")
+        try:
+            created = self.client.post(
+                "/api/email/accounts",
+                json={
+                    "from_email": "sender@example.com",
+                    "from_name": "Test Sender",
+                    "password": "secret",
+                },
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            account_id = created.json()["id"]
+            payload = {
+                "account_id": account_id,
+                "to_email": "Friend@Example.com",
+                "subject": "Hi {{nickname}} from {{sender_name}}",
+                "body": "Hello {{nickname}}, this is {{sender_email}}.",
+            }
+            with _patch(
+                "codata.http_api.routers.email_templates.get_smtp_credential",
+                return_value="smtp-credential",
+            ), _patch(
+                "codata.http_api.routers.email_templates.send_plain_email",
+                return_value="<test@example.com>",
+            ) as send:
+                sent = self.client.post(
+                    "/api/email/template/test-send", json=payload
+                )
+            self.assertEqual(sent.status_code, 200, sent.text)
+            self.assertTrue(sent.json()["sent_test"])
+            self.assertEqual(sent.json()["to"], "friend@example.com")
+            send.assert_called_once()
+            self.assertEqual(send.call_args.kwargs["to"], "friend@example.com")
+            self.assertEqual(
+                send.call_args.kwargs["subject"],
+                "Hi 示例达人 from Test Sender",
+            )
+            self.assertIn("Hello 示例达人", send.call_args.kwargs["body"])
+            self.assertIn("sender@example.com", send.call_args.kwargs["body"])
+
+            invalid = self.client.post(
+                "/api/email/template/test-send",
+                json={**payload, "to_email": "not-an-email"},
+            )
+            self.assertEqual(invalid.status_code, 400)
+
+            self.client.post(
+                "/api/email/suppressions",
+                json={"email": "blocked@example.com", "reason": "test"},
+            )
+            blocked = self.client.post(
+                "/api/email/template/test-send",
+                json={**payload, "to_email": "blocked@example.com"},
+            )
+            self.assertEqual(blocked.status_code, 400)
+        finally:
+            if old_key is None:
+                os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
+            else:
+                os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
+            key_tmp.cleanup()
+
     def test_email_multi_templates(self) -> None:
         listed = self.client.get("/api/email/templates")
         self.assertEqual(listed.status_code, 200, listed.text)

@@ -573,6 +573,20 @@ export interface EmailTemplateInput {
   body: string;
 }
 
+export interface EmailTemplateTestInput {
+  account_id: number;
+  to_email: string;
+  subject: string;
+  body: string;
+}
+
+export interface EmailTemplateTestResult {
+  ok: boolean;
+  sent_test: boolean;
+  to: string;
+  message_id: string;
+}
+
 export interface EmailTemplateRecord {
   id: number;
   name: string;

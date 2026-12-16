@@ -12,13 +12,14 @@ import type {
   CreatorEmail,
   EmailAccount,
   EmailAccountInput,
-  EmailOutboxItem,
   EmailOutboxResponse,
   EmailSignature,
   EmailSignatureInput,
   EmailTemplateInput,
   EmailTemplateRecord,
   EmailTemplateRecordInput,
+  EmailTemplateTestInput,
+  EmailTemplateTestResult,
   EmailSuppression,
   EmailWorkerStatus,
   CooperationWorkPayload,
@@ -666,6 +667,11 @@ export const api = {
   setDefaultEmailTemplateRecord: (templateId: number) =>
     request<EmailTemplateRecord>(`/email/templates/${templateId}/default`, {
       method: "POST",
+    }),
+  testSendEmailTemplate: (payload: EmailTemplateTestInput) =>
+    request<EmailTemplateTestResult>("/email/template/test-send", {
+      method: "POST",
+      body: JSON.stringify(payload),
     }),
   previewEmailTemplate: (payload: EmailTemplateInput) =>
     request<{ subject: string; body: string }>("/email/template/preview", {

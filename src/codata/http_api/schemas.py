@@ -280,6 +280,12 @@ class EmailTemplateUpdateRequest(BaseModel):
     subject: str = Field(default="", max_length=200)
     body: str = Field(default="", max_length=20000)
 
+class EmailTemplateTestRequest(BaseModel):
+    account_id: int = Field(ge=1)
+    to_email: str = Field(min_length=3, max_length=254)
+    subject: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=20000)
+
 class EmailSignatureUpdateRequest(BaseModel):
     enabled: bool = True
     brand_name: str = Field(default="", max_length=120)

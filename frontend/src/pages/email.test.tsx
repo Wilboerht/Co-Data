@@ -95,6 +95,7 @@ vi.mock("@/shared/api", () => ({
     testEmailAccount: vi.fn(),
     getEmailSignature: vi.fn(),
     updateEmailPublicUrl: vi.fn(),
+    testSendEmailTemplate: vi.fn(),
   },
 }));
 
@@ -182,6 +183,33 @@ describe("EmailPage", () => {
       email_public_url: "https://mail.example.com",
       email_public_url_valid: true,
     } as never);
+    vi.mocked(api.testSendEmailTemplate).mockResolvedValue({
+      ok: true,
+      sent_test: true,
+      to: "friend@example.com",
+      message_id: "<test@example.com>",
+    });
+  });
+
+  it("sends a template test email to an editable recipient", async () => {
+    const user = userEvent.setup();
+    renderPage();
+    await user.click(await screen.findByRole("tab", { name: "邮件模板" }));
+    await user.click(await screen.findByRole("button", { name: "编辑模板" }));
+    const recipient = await screen.findByLabelText("测试收件邮箱");
+    expect(recipient).not.toHaveAttribute("readonly");
+    await user.type(recipient, "friend@example.com");
+    const sendButton = screen.getByRole("button", { name: "发送测试邮件" });
+    await vi.waitFor(() => expect(sendButton).toBeEnabled());
+    await user.click(sendButton);
+    await vi.waitFor(() => {
+      expect(api.testSendEmailTemplate).toHaveBeenCalledWith({
+        account_id: 1,
+        to_email: "friend@example.com",
+        subject: template.subject,
+        body: template.body,
+      });
+    });
   });
 
   it("lets an admin configure the public URL from the readiness card", async () => {

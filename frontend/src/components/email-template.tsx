@@ -6,6 +6,7 @@ import {
   LoaderCircle,
   Pencil,
   Plus,
+  Send,
   Star,
   Trash2,
 } from "lucide-react";
@@ -352,6 +353,38 @@ function TemplateEditor({
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "生成预览失败"),
   });
+  const accountsQuery = useQuery({
+    queryKey: ["email-accounts"],
+    queryFn: api.getEmailAccounts,
+  });
+  const enabledAccounts = (accountsQuery.data?.items ?? []).filter(
+    (account) => account.enabled,
+  );
+  const [testAccountId, setTestAccountId] = useState("");
+  const [testRecipient, setTestRecipient] = useState("");
+  useEffect(() => {
+    if (enabledAccounts.length === 0) {
+      if (testAccountId) setTestAccountId("");
+      return;
+    }
+    if (!enabledAccounts.some((account) => String(account.id) === testAccountId)) {
+      setTestAccountId(String(enabledAccounts[0].id));
+    }
+  }, [enabledAccounts, testAccountId]);
+  const testSendMutation = useMutation({
+    mutationFn: () =>
+      api.testSendEmailTemplate({
+        account_id: Number(testAccountId),
+        to_email: testRecipient.trim(),
+        subject: form.subject,
+        body: form.body,
+      }),
+    onSuccess: (result) => {
+      toast.success(`测试邮件已发送至 ${result.to}`);
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "测试邮件发送失败"),
+  });
 
   const patch = (value: Partial<EmailTemplateRecordInput>) =>
     setForm((current) => ({ ...current, ...value }));
@@ -462,6 +495,72 @@ function TemplateEditor({
               </div>
             </div>
           ) : null}
+
+          <div className="space-y-3 border-t pt-4">
+            <div>
+              <div className="text-sm font-medium">发送测试</div>
+              <p className="text-xs text-muted-foreground">
+                用示例变量渲染当前主题和正文，追加公司签名后真实发送；测试收件邮箱可自行填写。
+              </p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="template-test-account">发件账号</Label>
+                <Select
+                  value={testAccountId}
+                  onValueChange={setTestAccountId}
+                  disabled={enabledAccounts.length === 0}
+                >
+                  <SelectTrigger id="template-test-account" className="w-full">
+                    <SelectValue placeholder="选择发件账号" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {enabledAccounts.map((account) => (
+                      <SelectItem key={account.id} value={String(account.id)}>
+                        {account.label || account.from_email}
+                        {account.scope === "shared" ? "（共享）" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {accountsQuery.isLoading ? null : enabledAccounts.length === 0 ? (
+                  <p className="text-xs text-muted-foreground">
+                    请先在「发件账号」中添加并启用发件账号。
+                  </p>
+                ) : null}
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="template-test-recipient">测试收件邮箱</Label>
+                <Input
+                  id="template-test-recipient"
+                  type="email"
+                  value={testRecipient}
+                  onChange={(event) => setTestRecipient(event.target.value)}
+                  placeholder="name@example.com"
+                />
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => testSendMutation.mutate()}
+              disabled={
+                testSendMutation.isPending ||
+                !testAccountId ||
+                !testRecipient.trim() ||
+                !form.subject.trim() ||
+                !form.body.trim()
+              }
+            >
+              {testSendMutation.isPending ? (
+                <LoaderCircle className="animate-spin" />
+              ) : (
+                <Send />
+              )}
+              发送测试邮件
+            </Button>
+          </div>
         </div>
       </div>
 

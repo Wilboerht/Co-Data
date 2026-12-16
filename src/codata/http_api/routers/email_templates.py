@@ -5,22 +5,68 @@ from ..common import (
     Any,
     Database,
     Depends,
+    EmailSendError,
     EmailTemplateCreateRequest,
     EmailTemplateRecordUpdateRequest,
+    EmailTemplateTestRequest,
     EmailTemplateUpdateRequest,
     HTTPException,
     Request,
+    _account_password,
     _can_manage_template,
     _client_ip,
+    _email_account_for_actor,
+    _enforce_action_limit,
     _template_for_actor,
     _template_record_payload,
     _validate_email_template,
+    compose_email_bodies,
     get_db,
+    get_smtp_credential,
+    normalize_email_address,
     render_template,
     require_email_sender,
+    settings,
 )
+from ...email_sender import send_plain_email
 
 router = APIRouter()
+
+
+def _template_preview_context(account: dict[str, Any] | None = None) -> dict[str, Any]:
+    context: dict[str, Any] = {
+        "nickname": "示例达人",
+        "platform": "xhs",
+        "user_id": "example-user",
+        "fans": "12,345",
+        "profile_url": "https://www.xiaohongshu.com/user/profile/example",
+        "account_name": "NIHPLOD 中国",
+        "sender_name": "Jessi Zhang",
+        "sender_email": "pr@nihplod.cn",
+        "sender_title": "品牌经理",
+        "sender_wechat": "jessi3587",
+    }
+    if account:
+        context.update(
+            {
+                "account_name": str(
+                    account.get("label")
+                    or account.get("from_name")
+                    or account.get("from_email")
+                    or ""
+                ),
+                "sender_name": str(
+                    account.get("from_name")
+                    or account.get("label")
+                    or account.get("from_email")
+                    or ""
+                ),
+                "sender_email": str(account.get("from_email") or ""),
+                "sender_title": str(account.get("sender_title") or ""),
+                "sender_wechat": str(account.get("sender_wechat") or ""),
+            }
+        )
+    return context
 
 
 @router.get("/api/email/templates")
@@ -148,18 +194,77 @@ def preview_email_template(
     subject = str(payload.subject or "")
     body = str(payload.body or "")
     _validate_email_template(subject, body)
-    context = {
-        "nickname": "示例达人",
-        "platform": "xhs",
-        "user_id": "example-user",
-        "fans": "12,345",
-        "profile_url": "https://www.xiaohongshu.com/user/profile/example",
-        "account_name": "NIHPLOD 中国",
-        "sender_name": "Jessi Zhang",
-        "sender_email": "pr@nihplod.cn",
-        "sender_title": "品牌经理",
-        "sender_wechat": "jessi3587",
+    context = _template_preview_context()
+    return {
+        "subject": render_template(subject, context),
+        "body": render_template(body, context),
     }
+
+
+@router.post("/api/email/template/test-send")
+def test_send_email_template(
+    payload: EmailTemplateTestRequest,
+    http_request: Request,
+    actor: dict[str, Any] = Depends(require_email_sender),
+    db: Database = Depends(get_db),
+) -> dict[str, Any]:
+    _enforce_action_limit(f"email-template-test:{actor['id']}")
+    account = _email_account_for_actor(db, payload.account_id, actor)
+    if not account:
+        raise HTTPException(404, "发件账号不存在")
+    if not bool(account.get("enabled")):
+        raise HTTPException(400, "发件账号已停用")
+    subject = str(payload.subject or "").strip()
+    body = str(payload.body or "")
+    if not subject or not body.strip():
+        raise HTTPException(400, "请先填写邮件主题和正文")
+    _validate_email_template(subject, body)
+    try:
+        target = normalize_email_address(payload.to_email)
+    except ValueError as exc:
+        raise HTTPException(400, "测试收件邮箱格式不正确") from exc
+    if db.email_is_suppressed(target):
+        raise HTTPException(400, "测试收件邮箱在退订名单中，已拒绝发送")
+    context = _template_preview_context(account)
+    rendered_subject = render_template(subject, context)
+    rendered_body = render_template(body, context)
+    signature = db.get_email_signature()
+    text_body, html_body = compose_email_bodies(
+        body=rendered_body,
+        signature=signature,
+        public_url=settings.public_url,
+        unsubscribe_url="",
+        contact=str(account.get("reply_to") or account.get("from_email") or ""),
+    )
+    try:
+        credential = get_smtp_credential(account, _account_password(account))
+        message_id = send_plain_email(
+            account,
+            credential,
+            to=target,
+            subject=rendered_subject,
+            body=text_body,
+            html_body=html_body,
+        )
+    except EmailSendError as exc:
+        db.audit(
+            actor["id"],
+            "email.template_test_failed",
+            f"email_account:{payload.account_id}",
+            _client_ip(http_request),
+            http_request.headers.get("user-agent", ""),
+            details={"ok": False, "to": target},
+        )
+        raise HTTPException(400, str(exc)) from exc
+    db.audit(
+        actor["id"],
+        "email.template_test_sent",
+        f"email_account:{payload.account_id}",
+        _client_ip(http_request),
+        http_request.headers.get("user-agent", ""),
+        details={"ok": True, "to": target, "message_id": message_id},
+    )
+    return {"ok": True, "sent_test": True, "to": target, "message_id": message_id}
     return {
         "subject": render_template(subject, context),
         "body": render_template(body, context),
