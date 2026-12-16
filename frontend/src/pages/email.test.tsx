@@ -199,7 +199,7 @@ describe("EmailPage", () => {
     const recipient = await screen.findByLabelText("测试收件邮箱");
     expect(recipient).not.toHaveAttribute("readonly");
     await user.type(recipient, "friend@example.com");
-    const sendButton = screen.getByRole("button", { name: "发送测试邮件" });
+    const sendButton = screen.getByRole("button", { name: "发送模板测试" });
     await vi.waitFor(() => expect(sendButton).toBeEnabled());
     await user.click(sendButton);
     await vi.waitFor(() => {
@@ -235,7 +235,7 @@ describe("EmailPage", () => {
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("tab", { name: "发件账号" }));
-    await user.click(await screen.findByRole("button", { name: "发送测试" }));
+    await user.click(await screen.findByRole("button", { name: "发送测试邮件" }));
     expect(await screen.findByLabelText("收件邮箱")).toHaveValue("ops@example.com");
     await user.click(screen.getByRole("button", { name: "确认发送" }));
     await vi.waitFor(() => {

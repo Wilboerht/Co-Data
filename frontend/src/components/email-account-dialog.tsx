@@ -255,10 +255,13 @@ export function EmailAccountDialog({
                     onChange={(event) => markDirty({ from_name: event.target.value })}
                     placeholder="例如：Jessi Zhang"
                   />
+                  <p className="text-xs text-muted-foreground">
+                    收件人看到的发件人名称，会用于邮件头部和模板变量 {"{{sender_name}}"}。
+                  </p>
                 </div>
               </div>
               <p className="text-xs text-muted-foreground">
-                当前 SMTP：{form.host || "未设置"}:{form.port}（{form.security}），登录账号默认与发件邮箱相同。QQ / 163 / Gmail / Microsoft 365 及其他服务器请在下方「更多设置」切换。
+                当前服务器：{form.host || "未设置"}:{form.port}（{form.security}）。其他服务商请在下方「更多设置」切换。
               </p>
             </section>
 
@@ -312,7 +315,12 @@ export function EmailAccountDialog({
                               if (selected.auth_method !== "microsoft_oauth") {
                                 markDirty({ oauth_tenant_id: "", oauth_client_id: "" });
                               }
-                              if (!form.username) markDirty({ username: form.from_email });
+                              markDirty({
+                                username:
+                                  selected.value === "custom"
+                                    ? form.username
+                                    : form.from_email,
+                              });
                             }}
                           >
                             <SelectTrigger id="account-preset" className="w-full"><SelectValue /></SelectTrigger>
@@ -325,50 +333,64 @@ export function EmailAccountDialog({
                             </SelectContent>
                           </Select>
                         </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="account-username">SMTP 用户名</Label>
-                          <Input
-                            id="account-username"
-                            value={form.username}
-                            onChange={(event) => markDirty({ username: event.target.value })}
-                            placeholder="默认与发件邮箱相同"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="account-host">SMTP 主机</Label>
-                          <Input
-                            id="account-host"
-                            value={form.host}
-                            onChange={(event) => updateSmtpConnection({ host: event.target.value })}
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="account-port">端口</Label>
-                          <Input
-                            id="account-port"
-                            type="number"
-                            value={form.port}
-                            onChange={(event) =>
-                              updateSmtpConnection({ port: Number(event.target.value) || 0 })
-                            }
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="account-security">加密方式</Label>
-                          <Select
-                            value={form.security}
-                            onValueChange={(value) => updateSmtpConnection({ security: value })}
-                          >
-                            <SelectTrigger id="account-security" className="w-full"><SelectValue /></SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="ssl">SSL（465）</SelectItem>
-                              <SelectItem value="starttls">STARTTLS（587）</SelectItem>
-                              <SelectItem value="none" disabled={!plaintextSmtpAllowed}>
-                                明文（需服务端开启）
-                              </SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
+                        {preset === "custom" ? (
+                          <>
+                            <div className="space-y-2">
+                              <Label htmlFor="account-username">SMTP 用户名</Label>
+                              <Input
+                                id="account-username"
+                                value={form.username}
+                                onChange={(event) => markDirty({ username: event.target.value })}
+                                placeholder="默认与发件邮箱相同"
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="account-host">SMTP 主机</Label>
+                              <Input
+                                id="account-host"
+                                value={form.host}
+                                onChange={(event) => updateSmtpConnection({ host: event.target.value })}
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="account-port">端口</Label>
+                              <Input
+                                id="account-port"
+                                type="number"
+                                value={form.port}
+                                onChange={(event) =>
+                                  updateSmtpConnection({ port: Number(event.target.value) || 0 })
+                                }
+                              />
+                            </div>
+                            <div className="space-y-2">
+                              <Label htmlFor="account-security">加密方式</Label>
+                              <Select
+                                value={form.security}
+                                onValueChange={(value) => updateSmtpConnection({ security: value })}
+                              >
+                                <SelectTrigger id="account-security" className="w-full"><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="ssl">SSL（465）</SelectItem>
+                                  <SelectItem value="starttls">STARTTLS（587）</SelectItem>
+                                  <SelectItem value="none" disabled={!plaintextSmtpAllowed}>
+                                    明文（需服务端开启）
+                                  </SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </>
+                        ) : (
+                          <div className="rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground sm:col-span-2">
+                            服务器：{form.host}:{form.port} · 加密：
+                            {form.security === "ssl"
+                              ? "SSL"
+                              : form.security === "starttls"
+                                ? "STARTTLS"
+                                : "明文"}{" "}
+                            · 登录账号：{form.username || form.from_email}
+                          </div>
+                        )}
                         {form.auth_method === "microsoft_oauth" ? (
                           <>
                             <div className="space-y-2">
@@ -395,7 +417,7 @@ export function EmailAccountDialog({
                           </>
                         ) : null}
                       </div>
-                      {!plaintextSmtpAllowed ? (
+                      {preset === "custom" && !plaintextSmtpAllowed ? (
                         <p className="text-xs text-muted-foreground">
                           服务端未开启明文 SMTP，请使用 SSL 或 STARTTLS。
                         </p>
@@ -403,7 +425,7 @@ export function EmailAccountDialog({
                     </div>
 
                     <div className="space-y-3 border-t pt-4">
-                      <h4 className="text-sm font-medium">发件人信息</h4>
+                      <h4 className="text-sm font-medium">账号与模板变量</h4>
                       <div className="grid gap-3 sm:grid-cols-2">
                         {isAdmin && !account ? (
                           <div className="space-y-2">
@@ -421,31 +443,16 @@ export function EmailAccountDialog({
                           </div>
                         ) : null}
                         <div className="space-y-2">
-                          <Label htmlFor="account-label">账号昵称</Label>
+                          <Label htmlFor="account-label">内部备注名（选填）</Label>
                           <Input
                             id="account-label"
                             value={form.label ?? ""}
                             onChange={(event) => markDirty({ label: event.target.value })}
-                            placeholder="例如：Jessi / NIHPLOD 中国"
+                            placeholder="例如：品牌媒体部 / Jessi"
                           />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="account-title">职位</Label>
-                          <Input
-                            id="account-title"
-                            value={form.sender_title ?? ""}
-                            onChange={(event) => markDirty({ sender_title: event.target.value })}
-                            placeholder="例如：品牌经理"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <Label htmlFor="account-wechat">微信</Label>
-                          <Input
-                            id="account-wechat"
-                            value={form.sender_wechat ?? ""}
-                            onChange={(event) => markDirty({ sender_wechat: event.target.value })}
-                            placeholder="例如：jessi3587"
-                          />
+                          <p className="text-xs text-muted-foreground">
+                            仅在后台列表显示，不会进入邮件内容。
+                          </p>
                         </div>
                         <div className="space-y-2">
                           <Label htmlFor="account-reply-to">回复邮箱（可选）</Label>
@@ -457,26 +464,37 @@ export function EmailAccountDialog({
                             placeholder="reply@example.com"
                           />
                         </div>
-                      </div>
-                      {account ? (
-                        <div className="flex items-center justify-between gap-3 border-t pt-3">
-                          <div>
-                            <Label htmlFor="account-enabled">启用发件账号</Label>
-                            <p className="text-xs text-muted-foreground">
-                              停用后，正在排队的发送会在下一轮暂停。
-                            </p>
-                          </div>
-                          <Switch
-                            id="account-enabled"
-                            checked={form.enabled ?? true}
-                            onCheckedChange={(checked) => markDirty({ enabled: checked })}
+                        <div className="space-y-2">
+                          <Label htmlFor="account-title">职位（模板变量）</Label>
+                          <Input
+                            id="account-title"
+                            value={form.sender_title ?? ""}
+                            onChange={(event) => markDirty({ sender_title: event.target.value })}
+                            placeholder="例如：品牌经理"
                           />
                         </div>
-                      ) : null}
+                        <div className="space-y-2">
+                          <Label htmlFor="account-wechat">微信（模板变量）</Label>
+                          <Input
+                            id="account-wechat"
+                            value={form.sender_wechat ?? ""}
+                            onChange={(event) => markDirty({ sender_wechat: event.target.value })}
+                            placeholder="例如：jessi3587"
+                          />
+                        </div>
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        职位和微信仅在模板使用 {"{{sender_title}}"}、{"{{sender_wechat}}"} 时生效，不会自动显示在公司签名中。
+                      </p>
                     </div>
 
                     <div className="space-y-3 border-t pt-4">
-                      <h4 className="text-sm font-medium">发送策略</h4>
+                      <div>
+                        <h4 className="text-sm font-medium">发送策略</h4>
+                        <p className="text-xs text-muted-foreground">
+                          发送时段按账号时区执行：{form.timezone}
+                        </p>
+                      </div>
                       <div className="grid gap-3 sm:grid-cols-2">
                         <div className="space-y-2">
                           <Label htmlFor="account-weekday-mode">发送日</Label>

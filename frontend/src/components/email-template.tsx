@@ -451,9 +451,12 @@ function TemplateEditor({
                   <div className="font-medium">可用变量</div>
                   <div>
                     {"{{nickname}}"}、{"{{platform}}"}、{"{{user_id}}"}、
-                    {"{{fans}}"}、{"{{profile_url}}"}、{"{{account_name}}"}、
-                    {"{{sender_name}}"}、{"{{sender_email}}"}、
-                    {"{{sender_title}}"}、{"{{sender_wechat}}"}
+                    {"{{fans}}"}、{"{{profile_url}}"}
+                  </div>
+                  <div>
+                    {"{{sender_name}}"}（发件人显示名称）、{"{{sender_email}}"}、
+                    {"{{sender_title}}"}（职位）、{"{{sender_wechat}}"}（微信）、
+                    {"{{account_name}}"}（内部备注名，未填则同发件人名称）
                   </div>
                   <div>用空行分段。</div>
                 </TooltipContent>
@@ -517,7 +520,7 @@ function TemplateEditor({
                   <SelectContent>
                     {enabledAccounts.map((account) => (
                       <SelectItem key={account.id} value={String(account.id)}>
-                        {account.label || account.from_email}
+                        {account.label || account.from_name || account.from_email}
                         {account.scope === "shared" ? "（共享）" : ""}
                       </SelectItem>
                     ))}
@@ -558,7 +561,7 @@ function TemplateEditor({
               ) : (
                 <Send />
               )}
-              发送测试邮件
+              发送模板测试
             </Button>
           </div>
         </div>

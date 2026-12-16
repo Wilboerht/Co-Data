@@ -847,7 +847,7 @@ export function EmailPage() {
           }
         />
 
-        {tab !== "templates" && !accountsQuery.isLoading && !templatesQuery.isLoading ? (
+        {tab === "outbox" && !accountsQuery.isLoading && !templatesQuery.isLoading ? (
           <EmailReadinessCard
             isAdmin={isAdmin}
             publicUrl={publicUrlInput}
@@ -926,7 +926,7 @@ export function EmailPage() {
                       <TableCell>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-medium">
-                            {account.label || account.from_email}
+                            {account.label || account.from_name || account.from_email}
                           </span>
                           <Badge variant="outline" className="font-normal">
                             {account.scope === "shared" ? "共享" : "个人"}
@@ -962,7 +962,7 @@ export function EmailPage() {
                             disabled={testMutation.isPending}
                             title="只验证 SMTP 连接和登录，不发送邮件"
                           >
-                            连接测试
+                            测试连接
                           </Button>
                           {account.can_manage ? (
                             <Button
@@ -975,7 +975,7 @@ export function EmailPage() {
                               disabled={!account.enabled || testMutation.isPending}
                               title="向指定邮箱真实发送一封测试邮件"
                             >
-                              发送测试
+                              发送测试邮件
                             </Button>
                           ) : null}
                           {account.can_manage ? (
@@ -1078,7 +1078,7 @@ export function EmailPage() {
                       <SelectContent>
                         {accounts.map((account) => (
                           <SelectItem key={account.id} value={String(account.id)}>
-                            {account.label || account.from_email}
+                            {account.label || account.from_name || account.from_email}
                             {account.scope === "shared" ? "（共享）" : ""}
                           </SelectItem>
                         ))}
