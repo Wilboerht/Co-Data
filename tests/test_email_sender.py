@@ -161,6 +161,7 @@ class EmailSenderTests(unittest.TestCase):
                     headers={"List-Unsubscribe": "<https://example.com/unsubscribe>"},
                 )
         self.assertEqual(result, "<fixed-id@example.com>")
+        self.assertTrue(fake.messages[0]["Date"])
         self.assertEqual(fake.messages[0]["Message-ID"], "<fixed-id@example.com>")
         self.assertEqual(
             fake.messages[0]["List-Unsubscribe"],

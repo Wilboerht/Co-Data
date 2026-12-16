@@ -10,7 +10,7 @@ import ssl
 import threading
 import time
 from email.message import EmailMessage
-from email.utils import formataddr, make_msgid
+from email.utils import formataddr, formatdate, make_msgid
 from typing import Any
 
 import httpx
@@ -341,6 +341,7 @@ def test_smtp(
                 )
             )
             message["To"] = recipient
+            message["Date"] = formatdate(localtime=True)
             message["Message-ID"] = make_msgid(
                 domain=normalize_email_address(
                     str(account.get("from_email") or "")
@@ -378,6 +379,7 @@ def send_plain_email(
         (_clean_header(str(account.get("from_name") or "")), from_email)
     )
     message["To"] = recipient
+    message["Date"] = formatdate(localtime=True)
     reply_to = str(account.get("reply_to") or "").strip()
     if reply_to:
         message["Reply-To"] = normalize_email_address(reply_to)
