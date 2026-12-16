@@ -140,7 +140,10 @@ def _signature_html(signature: dict[str, Any], logo_url: str) -> str:
     else:
         content = "".join(details)
 
-    return f'<div style="margin-top:26px;">{content}</div>'
+    return (
+        '<div style="margin-top:24px;padding-top:18px;'
+        f'border-top:1px solid #e5e7eb;">{content}</div>'
+    )
 
 
 def _body_to_html(body: str) -> str:

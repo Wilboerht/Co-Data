@@ -49,6 +49,7 @@ class EmailSignatureTests(unittest.TestCase):
         self.assertIn("https://example.com/?a=1&amp;b=2", html_body)
         self.assertLess(html_body.index("Moidas"), html_body.index("退订"))
         self.assertIn("退订", html_body)
+        self.assertIn("border-top:1px solid #e5e7eb", html_body)
         self.assertNotIn("background:#f5f5f4", html_body)
         self.assertNotIn("border-radius:12px", html_body)
         self.assertNotIn("max-width:600px", html_body)
