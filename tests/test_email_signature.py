@@ -48,7 +48,10 @@ class EmailSignatureTests(unittest.TestCase):
         self.assertIn("微信：wx-123", html_body)
         self.assertIn("https://example.com/?a=1&amp;b=2", html_body)
         self.assertLess(html_body.index("Moidas"), html_body.index("退订"))
-        self.assertIn("退订", html_body.rsplit("</table>", 1)[0])
+        self.assertIn("退订", html_body)
+        self.assertNotIn("background:#f5f5f4", html_body)
+        self.assertNotIn("border-radius:12px", html_body)
+        self.assertNotIn("max-width:600px", html_body)
 
     def test_disabled_signature_keeps_text_only(self) -> None:
         text, html_body = compose_email_bodies(
