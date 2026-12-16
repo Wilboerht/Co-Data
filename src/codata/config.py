@@ -27,7 +27,10 @@ def valid_public_url(value: str) -> bool:
         port = parsed.port
     except ValueError:
         return False
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+    allow_private = _env_bool("CODATA_ALLOW_PRIVATE_PUBLIC_URL", False)
+    if parsed.scheme not in ({"http", "https"} if allow_private else {"https"}):
+        return False
+    if not parsed.netloc:
         return False
     if parsed.query or parsed.fragment:
         return False
@@ -36,7 +39,9 @@ def valid_public_url(value: str) -> bool:
     if port is not None and not (1 <= port <= 65535):
         return False
     host = str(parsed.hostname or "").strip().lower().rstrip(".")
-    if not host or host == "localhost" or host.endswith(".local"):
+    if not host or host == "localhost" or host.endswith((".local", ".internal", ".lan")):
+        return False
+    if not allow_private and "." not in host:
         return False
     if any(ch in host for ch in " \t\r\n\\"):
         return False
@@ -45,7 +50,9 @@ def valid_public_url(value: str) -> bool:
             address = ipaddress.IPv4Address(host)
         except ValueError:
             return False
-        return not (
+        if allow_private:
+            return True
+        return bool(address.is_global) and not (
             address.is_private
             or address.is_loopback
             or address.is_link_local
@@ -55,7 +62,9 @@ def valid_public_url(value: str) -> bool:
         address = ipaddress.ip_address(host)
     except ValueError:
         return True
-    return not (
+    if allow_private:
+        return True
+    return bool(address.is_global) and not (
         address.is_private
         or address.is_loopback
         or address.is_link_local

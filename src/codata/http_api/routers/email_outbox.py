@@ -65,10 +65,16 @@ def email_outbox(
         creator_cooldown_days=settings.email_creator_cooldown_days,
     )
     for item in result["items"]:
-        item["can_manage"] = bool(
+        can_manage = bool(
             actor.get("role") == "admin"
             or int(item.get("campaign_created_by") or 0) == int(actor["id"])
         )
+        item["can_manage"] = can_manage
+        if not can_manage:
+            item["campaign_name"] = ""
+            item["campaign_created_by"] = 0
+            item["paused_reason"] = ""
+            item["error_message"] = ""
     return result
 
 @router.post("/api/email/outbox/send")

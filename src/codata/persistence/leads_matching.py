@@ -319,19 +319,24 @@ class LeadsMatchingMixin:
             ).fetchall()
         ]
         identity_updates = 0
-        if not apply:
-            for row in rows:
-                account, profile = normalize_identity(
-                    str(row.get("platform") or "xhs"),
-                    row.get("account_id") or "",
-                    row.get("profile_url") or "",
-                )
-                if account != (row.get("account_id") or "") or profile != (
-                    row.get("profile_url") or ""
-                ):
-                    identity_updates += 1
-                    row["account_id"] = account
-                    row["profile_url"] = profile
+        original_identities: dict[int, tuple[str, str, str]] = {}
+        for index, row in enumerate(rows):
+            platform = str(row.get("platform") or "xhs")
+            original = (
+                str(row.get("account_id") or ""),
+                str(row.get("platform_handle") or ""),
+                str(row.get("profile_url") or ""),
+            )
+            account, profile = normalize_identity(
+                platform, original[0], original[2]
+            )
+            handle = normalize_account_id(platform, original[1])
+            original_identities[index] = original
+            if (account, handle, profile) != original:
+                identity_updates += 1
+            row["account_id"] = account
+            row["platform_handle"] = handle
+            row["profile_url"] = profile
         parents = list(range(len(rows)))
 
         def find(index: int) -> int:
@@ -385,10 +390,12 @@ class LeadsMatchingMixin:
             "samples": [],
         }
         now = utc_now()
+        grouped_indices: set[int] = set()
         with self._conn:
             for members in groups.values():
                 if len(members) < 2:
                     continue
+                grouped_indices.update(members)
                 members.sort(
                     key=lambda index: (
                         status_rank.get(str(rows[index].get("status") or ""), 4),
@@ -498,6 +505,19 @@ class LeadsMatchingMixin:
                     merged["converted_platform"] = converted.get("converted_platform")
                     merged["converted_user_id"] = converted.get("converted_user_id")
                     merged["converted_at"] = converted.get("converted_at")
+                for duplicate in duplicates:
+                    self._conn.execute(
+                        """
+                        UPDATE leads SET status = 'duplicate',
+                            matched_platform = NULL, matched_user_id = NULL,
+                            matched_round_id = NULL, matched_at = NULL,
+                            match_confidence = NULL,
+                            conversion_lock = NULL, conversion_locked_at = NULL,
+                            updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (now, duplicate["id"]),
+                    )
                 self._conn.execute(
                     """
                     UPDATE leads SET nickname = ?, account_id = ?, platform_handle = ?,
@@ -575,6 +595,22 @@ class LeadsMatchingMixin:
                         WHERE id = ?
                         """,
                         (now, duplicate["id"]),
+                    )
+            if apply:
+                for index, row in enumerate(rows):
+                    if index in grouped_indices:
+                        continue
+                    account, handle, profile = (
+                        row.get("account_id") or "",
+                        row.get("platform_handle") or "",
+                        row.get("profile_url") or "",
+                    )
+                    if (account, handle, profile) == original_identities[index]:
+                        continue
+                    self._conn.execute(
+                        "UPDATE leads SET account_id = ?, platform_handle = ?, "
+                        "profile_url = ? WHERE id = ?",
+                        (account, handle, profile, int(row["id"])),
                     )
         if apply:
             report["indexes"] = self.try_create_lead_unique_indexes()

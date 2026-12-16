@@ -1,6 +1,8 @@
 # ruff: noqa: F403, F405
 from __future__ import annotations
 
+import json
+
 from .common import *  # noqa: F401,F403
 
 
@@ -214,10 +216,13 @@ class CreatorsMixin:
             self._merge_remapped_creator_rounds(
                 platform, old_user_id, new_user_id, utc_now()
             )
+            self._merge_remapped_creators(
+                platform, old_user_id, new_user_id, utc_now()
+            )
             self._conn.execute(
                 """
                 DELETE FROM creators
-                WHERE platform = ? AND user_id = ? AND fetched_at IS NULL
+                WHERE platform = ? AND user_id = ?
                   AND NOT EXISTS (
                       SELECT 1 FROM creator_rounds cr
                       WHERE cr.platform = creators.platform
@@ -245,10 +250,307 @@ class CreatorsMixin:
                       WHERE er.creator_platform = creators.platform
                         AND er.creator_user_id = creators.user_id
                   )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM email_creator_state es
+                      WHERE es.platform = creators.platform
+                        AND es.user_id = creators.user_id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM email_campaign_skips sk
+                      WHERE sk.creator_platform = creators.platform
+                        AND sk.creator_user_id = creators.user_id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM backfill_attempts ba
+                      WHERE ba.platform = creators.platform
+                        AND ba.user_id = creators.user_id
+                  )
                 """,
                 (platform, old_user_id),
             )
             return max(0, cur.rowcount)
+
+    @staticmethod
+    def _merge_json_lists(first: Any, second: Any) -> str:
+        values: list[str] = []
+        for raw in (first, second):
+            if not raw:
+                continue
+            parsed: Any = raw
+            if isinstance(raw, str):
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    parsed = [part.strip() for part in raw.split(",") if part.strip()]
+            if isinstance(parsed, str):
+                parsed = [parsed]
+            if not isinstance(parsed, list):
+                continue
+            for item in parsed:
+                text = str(item).strip()
+                if text and text not in values:
+                    values.append(text)
+        return json.dumps(values, ensure_ascii=False)
+
+    def _merge_remapped_creators(
+        self, platform: str, old_user_id: str, new_user_id: str, now: str
+    ) -> None:
+        old_row = self._conn.execute(
+            "SELECT * FROM creators WHERE platform = ? AND user_id = ?",
+            (platform, old_user_id),
+        ).fetchone()
+        if not old_row:
+            return
+        new_row = self._conn.execute(
+            "SELECT * FROM creators WHERE platform = ? AND user_id = ?",
+            (platform, new_user_id),
+        ).fetchone()
+        if not new_row:
+            self._conn.execute(
+                "UPDATE creators SET user_id = ? WHERE platform = ? AND user_id = ?",
+                (new_user_id, platform, old_user_id),
+            )
+            return
+        old = dict(old_row)
+        new = dict(new_row)
+
+        # Merge email contacts, preserving a single primary per creator.
+        new_primary = bool(
+            self._conn.execute(
+                "SELECT 1 FROM creator_emails WHERE platform = ? AND user_id = ? "
+                "AND is_primary = 1 LIMIT 1",
+                (platform, new_user_id),
+            ).fetchone()
+        )
+        old_emails = self._conn.execute(
+            "SELECT * FROM creator_emails WHERE platform = ? AND user_id = ?",
+            (platform, old_user_id),
+        ).fetchall()
+        for email_row in old_emails:
+            existing = self._conn.execute(
+                "SELECT * FROM creator_emails WHERE platform = ? AND user_id = ? "
+                "AND email_normalized = ?",
+                (platform, new_user_id, email_row["email_normalized"]),
+            ).fetchone()
+            if existing:
+                promote = bool(email_row["is_primary"]) and not new_primary
+                self._conn.execute(
+                    "UPDATE creator_emails SET "
+                    "last_sent_at = COALESCE(last_sent_at, ?), "
+                    "label = CASE WHEN label = '' THEN ? ELSE label END, "
+                    "source = CASE WHEN source = '' THEN ? ELSE source END, "
+                    "is_primary = CASE WHEN is_primary = 1 OR ? = 1 THEN 1 ELSE 0 END, "
+                    "updated_at = ? WHERE id = ?",
+                    (
+                        email_row["last_sent_at"],
+                        email_row["label"],
+                        email_row["source"],
+                        int(promote),
+                        now,
+                        int(existing["id"]),
+                    ),
+                )
+                if promote or int(existing["is_primary"] or 0):
+                    new_primary = True
+                self._conn.execute(
+                    "DELETE FROM creator_emails WHERE id = ?", (int(email_row["id"]),)
+                )
+                continue
+            primary = bool(email_row["is_primary"]) and not new_primary
+            self._conn.execute(
+                "UPDATE creator_emails SET user_id = ?, is_primary = ?, updated_at = ? "
+                "WHERE id = ?",
+                (new_user_id, int(primary), now, int(email_row["id"])),
+            )
+            if primary:
+                new_primary = True
+
+        # Merge email recipient rows where the campaign has no target conflict.
+        old_recipients = self._conn.execute(
+            "SELECT * FROM email_recipients WHERE creator_platform = ? "
+            "AND creator_user_id = ?",
+            (platform, old_user_id),
+        ).fetchall()
+        for recipient in old_recipients:
+            conflict = self._conn.execute(
+                "SELECT 1 FROM email_recipients WHERE campaign_id = ? "
+                "AND creator_platform = ? AND creator_user_id = ?",
+                (int(recipient["campaign_id"]), platform, new_user_id),
+            ).fetchone()
+            if conflict:
+                continue
+            self._conn.execute(
+                "UPDATE email_recipients SET creator_user_id = ?, updated_at = ? "
+                "WHERE id = ?",
+                (new_user_id, now, int(recipient["id"])),
+            )
+
+        old_state = self._conn.execute(
+            "SELECT * FROM email_creator_state WHERE platform = ? AND user_id = ?",
+            (platform, old_user_id),
+        ).fetchone()
+        if old_state:
+            new_state = self._conn.execute(
+                "SELECT * FROM email_creator_state WHERE platform = ? AND user_id = ?",
+                (platform, new_user_id),
+            ).fetchone()
+            if not new_state:
+                self._conn.execute(
+                    "UPDATE email_creator_state SET user_id = ? "
+                    "WHERE platform = ? AND user_id = ?",
+                    (new_user_id, platform, old_user_id),
+                )
+            elif str(old_state["updated_at"] or "") > str(new_state["updated_at"] or ""):
+                self._conn.execute(
+                    "UPDATE email_creator_state SET recipient_id = ?, campaign_id = ?, "
+                    "status = ?, error_code = ?, error_message = ?, attempts = ?, "
+                    "manual_retries = ?, sent_at = ?, sent_date = ?, "
+                    "next_attempt_at = ?, updated_at = ? "
+                    "WHERE platform = ? AND user_id = ?",
+                    (
+                        old_state["recipient_id"],
+                        old_state["campaign_id"],
+                        old_state["status"],
+                        old_state["error_code"],
+                        old_state["error_message"],
+                        old_state["attempts"],
+                        old_state["manual_retries"],
+                        old_state["sent_at"],
+                        old_state["sent_date"],
+                        old_state["next_attempt_at"],
+                        old_state["updated_at"],
+                        platform,
+                        new_user_id,
+                    ),
+                )
+                self._conn.execute(
+                    "DELETE FROM email_creator_state WHERE platform = ? AND user_id = ?",
+                    (platform, old_user_id),
+                )
+
+        old_skips = self._conn.execute(
+            "SELECT * FROM email_campaign_skips WHERE creator_platform = ? "
+            "AND creator_user_id = ?",
+            (platform, old_user_id),
+        ).fetchall()
+        for skip in old_skips:
+            try:
+                self._conn.execute(
+                    "UPDATE email_campaign_skips SET creator_user_id = ? WHERE id = ?",
+                    (new_user_id, int(skip["id"])),
+                )
+            except sqlite3.IntegrityError:
+                self._conn.execute(
+                    "DELETE FROM email_campaign_skips WHERE id = ?", (int(skip["id"]),)
+                )
+
+        # Move cooperation cases when the canonical creator has none; otherwise
+        # retain old cases so no history is lost.
+        old_cases = int(
+            self._conn.execute(
+                "SELECT COUNT(*) AS n FROM cooperation_cases WHERE platform = ? "
+                "AND user_id = ?",
+                (platform, old_user_id),
+            ).fetchone()["n"]
+            or 0
+        )
+        new_cases = int(
+            self._conn.execute(
+                "SELECT COUNT(*) AS n FROM cooperation_cases WHERE platform = ? "
+                "AND user_id = ?",
+                (platform, new_user_id),
+            ).fetchone()["n"]
+            or 0
+        )
+        cases_moved = old_cases > 0 and new_cases == 0
+        if cases_moved:
+            self._conn.execute(
+                "UPDATE cooperation_cases SET user_id = ? WHERE platform = ? AND user_id = ?",
+                (new_user_id, platform, old_user_id),
+            )
+
+        old_attempts = self._conn.execute(
+            "SELECT * FROM backfill_attempts WHERE platform = ? AND user_id = ?",
+            (platform, old_user_id),
+        ).fetchone()
+        if old_attempts:
+            new_attempts = self._conn.execute(
+                "SELECT * FROM backfill_attempts WHERE platform = ? AND user_id = ?",
+                (platform, new_user_id),
+            ).fetchone()
+            if not new_attempts:
+                self._conn.execute(
+                    "UPDATE backfill_attempts SET user_id = ? "
+                    "WHERE platform = ? AND user_id = ?",
+                    (new_user_id, platform, old_user_id),
+                )
+            elif str(old_attempts["attempted_at"] or "") > str(
+                new_attempts["attempted_at"] or ""
+            ):
+                self._conn.execute(
+                    "UPDATE backfill_attempts SET status = ?, query = ?, "
+                    "matched_user_id = ?, error = ?, attempted_at = ? "
+                    "WHERE platform = ? AND user_id = ?",
+                    (
+                        old_attempts["status"],
+                        old_attempts["query"],
+                        old_attempts["matched_user_id"],
+                        old_attempts["error"],
+                        old_attempts["attempted_at"],
+                        platform,
+                        new_user_id,
+                    ),
+                )
+                self._conn.execute(
+                    "DELETE FROM backfill_attempts WHERE platform = ? AND user_id = ?",
+                    (platform, old_user_id),
+                )
+
+        for table, user_column in (
+            ("leads", "matched_user_id"),
+        ):
+            self._conn.execute(
+                f"UPDATE {table} SET {user_column} = ? "
+                f"WHERE matched_platform = ? AND {user_column} = ?",
+                (new_user_id, platform, old_user_id),
+            )
+        self._conn.execute(
+            "UPDATE leads SET converted_user_id = ? "
+            "WHERE converted_platform = ? AND converted_user_id = ?",
+            (new_user_id, platform, old_user_id),
+        )
+
+        updates: dict[str, Any] = {}
+        for key in (
+            "red_id", "nickname", "avatar", "fans", "follows", "liked",
+            "collected", "posted", "interaction", "desc", "tags_json",
+            "ip_location", "verify_info", "profile_url", "raw_json",
+        ):
+            if (new.get(key) is None or new.get(key) == "") and old.get(key) not in (None, ""):
+                updates[key] = old[key]
+        if new.get("follow_up_user_id") is None and old.get("follow_up_user_id") is not None:
+            updates["follow_up_user_id"] = old["follow_up_user_id"]
+            updates["followed_at"] = new.get("followed_at") or old.get("followed_at")
+        if not str(new.get("cooperation_status") or "").strip() and str(
+            old.get("cooperation_status") or ""
+        ).strip():
+            updates["cooperation_status"] = old.get("cooperation_status")
+            updates["cooperation_updated_at"] = old.get("cooperation_updated_at")
+            updates["cooperation_last_completed_at"] = old.get(
+                "cooperation_last_completed_at"
+            )
+            updates["cooperation_case_id"] = old.get("cooperation_case_id")
+            updates["cooperation_reset_at"] = old.get("cooperation_reset_at")
+        if int(old.get("cooperation_count") or 0) > int(new.get("cooperation_count") or 0):
+            updates["cooperation_count"] = int(old.get("cooperation_count") or 0)
+        if cases_moved and new.get("cooperation_case_id") is None:
+            updates["cooperation_case_id"] = old.get("cooperation_case_id")
+        if updates:
+            assignments = ", ".join(f"{key} = ?" for key in updates)
+            self._conn.execute(
+                f"UPDATE creators SET {assignments} WHERE platform = ? AND user_id = ?",
+                [*updates.values(), platform, new_user_id],
+            )
 
     def _merge_remapped_creator_rounds(
         self, platform: str, old_user_id: str, new_user_id: str, now: str
@@ -278,9 +580,12 @@ class CreatorsMixin:
                 status = old.get("status") or status
             values = {
                 "status": status,
-                "source_keywords": new.get("source_keywords")
-                or old.get("source_keywords"),
-                "source_labels": new.get("source_labels") or old.get("source_labels"),
+                "source_keywords": self._merge_json_lists(
+                    new.get("source_keywords"), old.get("source_keywords")
+                ),
+                "source_labels": self._merge_json_lists(
+                    new.get("source_labels"), old.get("source_labels")
+                ),
                 "sample_notes": new.get("sample_notes") or old.get("sample_notes") or 0,
                 "sample_likes": new.get("sample_likes") or old.get("sample_likes") or 0,
                 "sample_collected": new.get("sample_collected")
@@ -329,7 +634,11 @@ class CreatorsMixin:
             )
 
     def upsert_creator_basic(
-        self, creator: dict[str, Any], *, commit: bool = True
+        self,
+        creator: dict[str, Any],
+        *,
+        commit: bool = True,
+        marker_job_id: int | None = None,
     ) -> None:
         if not creator.get("user_id"):
             return
@@ -337,8 +646,8 @@ class CreatorsMixin:
             self._conn.execute(
                 """
                 INSERT INTO creators
-                (platform, user_id, red_id, nickname, avatar, profile_url, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                (platform, user_id, red_id, nickname, avatar, profile_url, created_at, raw_json)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(platform, user_id) DO UPDATE SET
                     red_id = COALESCE(NULLIF(excluded.red_id, ''), creators.red_id),
                     nickname = COALESCE(NULLIF(excluded.nickname, ''), creators.nickname),
@@ -353,6 +662,9 @@ class CreatorsMixin:
                     creator.get("avatar"),
                     creator.get("profile_url"),
                     utc_now(),
+                    json.dumps({"_target_job": int(marker_job_id)})
+                    if marker_job_id is not None
+                    else None,
                 ),
             )
 
@@ -457,6 +769,64 @@ class CreatorsMixin:
             (platform, platform, platform, platform),
         ).fetchall()
         return {str(row["key"]) for row in rows}
+
+    def cleanup_target_stubs(self) -> int:
+        rows = self._conn.execute(
+            "SELECT platform, user_id, raw_json FROM creators "
+            "WHERE fetched_at IS NULL AND raw_json IS NOT NULL AND raw_json <> ''"
+        ).fetchall()
+        keys: list[tuple[str, str]] = []
+        for row in rows:
+            try:
+                payload = json.loads(row["raw_json"])
+            except ValueError:
+                continue
+            if isinstance(payload, dict) and payload.get("_target_job"):
+                keys.append((str(row["platform"]), str(row["user_id"])))
+        return self.delete_unfetched_creators(keys)
+
+    def delete_unfetched_creators(
+        self, keys: Iterable[tuple[str, str]]
+    ) -> int:
+        pairs = sorted({(str(platform), str(user_id)) for platform, user_id in keys if user_id})
+        if not pairs:
+            return 0
+        condition = " OR ".join("(platform = ? AND user_id = ?)" for _ in pairs)
+        params = [value for pair in pairs for value in pair]
+        with self._conn:
+            cur = self._conn.execute(
+                f"""
+                DELETE FROM creators
+                WHERE ({condition})
+                  AND fetched_at IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1 FROM creator_rounds cr
+                      WHERE cr.platform = creators.platform AND cr.user_id = creators.user_id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM leads l
+                      WHERE (l.converted_platform = creators.platform
+                             AND l.converted_user_id = creators.user_id)
+                         OR (l.matched_platform = creators.platform
+                             AND l.matched_user_id = creators.user_id)
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM cooperation_cases cc
+                      WHERE cc.platform = creators.platform AND cc.user_id = creators.user_id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM creator_emails ce
+                      WHERE ce.platform = creators.platform AND ce.user_id = creators.user_id
+                  )
+                  AND NOT EXISTS (
+                      SELECT 1 FROM email_recipients er
+                      WHERE er.creator_platform = creators.platform
+                        AND er.creator_user_id = creators.user_id
+                  )
+                """,
+                params,
+            )
+            return max(0, cur.rowcount)
 
     def _creator_exists(self, platform: str, user_id: str) -> bool:
         if self._conn.execute(

@@ -6,9 +6,12 @@ export function useUnsavedGuard(
   message = "有未保存的修改，确定离开当前页面？",
   bypassRef?: MutableRefObject<boolean>,
 ) {
-  const blocker = useBlocker(() => {
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     if (bypassRef?.current) {
       bypassRef.current = false;
+      return false;
+    }
+    if (currentLocation.pathname === nextLocation.pathname) {
       return false;
     }
     return dirty;

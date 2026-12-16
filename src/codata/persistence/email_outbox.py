@@ -375,7 +375,7 @@ class EmailOutboxMixin:
         self, recipient_id: int, *, confirm_unknown: bool = False
     ) -> int:
         now = utc_now()
-        with self._conn:
+        with self.transaction():
             row = self._conn.execute(
                 """
                 SELECT r.*, c.status AS campaign_status
@@ -395,13 +395,21 @@ class EmailOutboxMixin:
                 raise ValueError("已达到人工重试上限")
             if str(row["campaign_status"]) == "cancelled":
                 raise ValueError("已取消的任务不能重试")
-            self._conn.execute(
+            cur = self._conn.execute(
                 "UPDATE email_recipients SET status = 'pending', attempts = 0, "
                 "manual_retries = manual_retries + 1, claimed_at = NULL, "
                 "next_attempt_at = NULL, error_code = '', error_message = '', "
-                "updated_at = ? WHERE id = ?",
-                (now, int(recipient_id)),
+                "updated_at = ? WHERE id = ? AND status = 'failed' "
+                "AND manual_retries = ? AND error_code = ?",
+                (
+                    now,
+                    int(recipient_id),
+                    int(row["manual_retries"] or 0),
+                    str(row["error_code"] or ""),
+                ),
             )
+            if cur.rowcount != 1:
+                raise ValueError("收件人状态已变化，请刷新后重试")
             self._conn.execute(
                 "UPDATE email_campaigns SET status = 'scheduled', "
                 "finished_at = NULL, updated_at = ? WHERE id = ? AND status = 'completed'",
@@ -414,7 +422,7 @@ class EmailOutboxMixin:
 
     def cancel_email_recipient(self, recipient_id: int) -> int:
         now = utc_now()
-        with self._conn:
+        with self.transaction():
             row = self._conn.execute(
                 "SELECT * FROM email_recipients WHERE id = ?",
                 (int(recipient_id),),
@@ -423,12 +431,15 @@ class EmailOutboxMixin:
                 raise ValueError("收件人不存在")
             if str(row["status"]) != "pending":
                 raise ValueError("只有待发送的邮件可以取消")
-            self._conn.execute(
+            cur = self._conn.execute(
                 "UPDATE email_recipients SET status = 'skipped', claimed_at = NULL, "
-                "error_code = 'cancelled', error_message = '已手动取消', "
-                "next_attempt_at = NULL, updated_at = ? WHERE id = ?",
+                "error_code = 'cancelled', error_message = '手动取消', "
+                "next_attempt_at = NULL, updated_at = ? "
+                "WHERE id = ? AND status = 'pending'",
                 (now, int(recipient_id)),
             )
+            if cur.rowcount != 1:
+                raise ValueError("收件人状态已变化，请刷新后重试")
         self.sync_email_creator_state(
             str(row["creator_platform"]), str(row["creator_user_id"])
         )

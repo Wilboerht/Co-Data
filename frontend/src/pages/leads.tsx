@@ -123,6 +123,7 @@ export function LeadsPage() {
   const syncingFromUrlRef = useRef(false);
   const filtersInitializedRef = useRef(false);
   const syncingTimerRef = useRef<number | null>(null);
+  const [urlSyncTick, setUrlSyncTick] = useState(0);
 
   useEffect(() => {
     const serialized = canonicalSearch(params);
@@ -135,6 +136,7 @@ export function LeadsPage() {
     syncingTimerRef.current = window.setTimeout(() => {
       syncingFromUrlRef.current = false;
       syncingTimerRef.current = null;
+      setUrlSyncTick((value) => value + 1);
     }, 400);
     const nextRound = canCollect ? Number(params.get("round")) : NaN;
     setRoundFilter(Number.isFinite(nextRound) && nextRound > 0 ? nextRound : null);
@@ -185,7 +187,7 @@ export function LeadsPage() {
     if (syncingFromUrlRef.current) return;
     if (canonicalSearch(currentParams) === lastUrlRef.current) return;
     setPage(1);
-  }, [roundFilter, platform, debouncedSearch, statusFilter, sourceFilter, owner]);
+  }, [roundFilter, platform, debouncedSearch, statusFilter, sourceFilter, owner, urlSyncTick]);
 
   useEffect(() => {
     if (syncingFromUrlRef.current) return;
@@ -193,7 +195,7 @@ export function LeadsPage() {
     if (serialized === canonicalSearch(params)) return;
     lastUrlRef.current = serialized;
     setParams(currentParams, { replace: true });
-  }, [roundFilter, platform, debouncedSearch, statusFilter, sourceFilter, owner, page, pageSize, selectedLeadId, params, setParams]);
+  }, [roundFilter, platform, debouncedSearch, statusFilter, sourceFilter, owner, page, pageSize, selectedLeadId, params, setParams, urlSyncTick]);
 
   useEffect(
     () => () => {
@@ -500,7 +502,7 @@ export function LeadsPage() {
           <div className="space-y-2 p-6">
             {Array.from({ length: 6 }).map((_, index) => <Skeleton key={index} className="h-10 w-full" />)}
           </div>
-        ) : leadsQuery.error ? (
+        ) : leadsQuery.error && !leadsQuery.data ? (
           <div className="p-4">
             <ErrorState
               message={leadsQuery.error instanceof Error ? leadsQuery.error.message : "加载线索失败"}

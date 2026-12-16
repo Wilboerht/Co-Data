@@ -74,11 +74,16 @@ def validate_from_identity(account: dict[str, Any]) -> None:
             kind="config",
         )
     if "@" not in username:
-        return
+        if from_domain in allowed:
+            return
+        raise EmailSendError(
+            "SMTP 用户名不是邮箱地址时，必须配置 CODATA_EMAIL_ALLOWED_FROM_DOMAINS 并包含发件域",
+            kind="config",
+        )
     try:
         username_email = normalize_email_address(username)
-    except ValueError:
-        return
+    except ValueError as exc:
+        raise EmailSendError("SMTP 登录账号格式不正确", kind="config") from exc
     username_domain = username_email.split("@")[-1]
     if from_email == username_email or from_domain == username_domain:
         return

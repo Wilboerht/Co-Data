@@ -317,14 +317,20 @@ class LeadsMixin:
                 or profile != (row["profile_url"] or "")
             ):
                 updates.append((account, handle, profile, int(row["id"])))
+        applied = 0
         if updates:
-            with self._conn:
-                self._conn.executemany(
-                    "UPDATE leads SET account_id = ?, platform_handle = ?, profile_url = ? "
-                    "WHERE id = ?",
-                    updates,
-                )
-        return len(updates)
+            with self.transaction():
+                for account, handle, profile, lead_id in updates:
+                    try:
+                        self._conn.execute(
+                            "UPDATE leads SET account_id = ?, platform_handle = ?, "
+                            "profile_url = ? WHERE id = ?",
+                            (account, handle, profile, lead_id),
+                        )
+                        applied += 1
+                    except sqlite3.IntegrityError:
+                        continue
+        return applied
 
     def try_create_lead_unique_indexes(self) -> dict[str, bool]:
         result: dict[str, bool] = {}

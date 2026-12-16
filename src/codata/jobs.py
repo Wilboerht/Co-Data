@@ -7,7 +7,7 @@ import sys
 from .config import PROJECT_ROOT, load_settings
 from .db import Database
 from .normalize import utc_now
-from .pipeline import Pipeline
+from .pipeline import JobCancelled, Pipeline
 
 
 def _mark_start_failure(round_id: int, job_id: int | None, message: str) -> None:
@@ -53,29 +53,15 @@ def main(argv: list[str] | None = None) -> None:
 
     args = build_parser().parse_args(argv)
     job_id = args.job_id
+    stop_signal: list[int] = []
     try:
         settings = load_settings(require_credentials=True)
         with Database(settings.output_dir) as db:
             pipeline = Pipeline(settings, db)
 
             def handle_stop(signum: int, _frame: object) -> None:
-                if job_id:
-                    try:
-                        current = db.get_job(job_id)
-                        if current and current.get("status") in ("pending", "running"):
-                            db.finish_job(
-                                job_id,
-                                args.round_id,
-                                status="failed",
-                                stage="中断",
-                                error="任务被系统终止",
-                                cost=db.sum_job_cost(job_id),
-                                round_cost=db.sum_round_cost(args.round_id),
-                                finished_at=utc_now(),
-                            )
-                    except Exception:
-                        pass
-                raise SystemExit(128 + signum)
+                stop_signal.append(signum)
+                raise JobCancelled("收到系统终止信号")
 
             for sig in (signal.SIGTERM, signal.SIGINT):
                 try:
@@ -88,6 +74,10 @@ def main(argv: list[str] | None = None) -> None:
                 refresh_users=args.refresh_users,
                 force=args.force,
             )
+    except JobCancelled:
+        if stop_signal:
+            raise SystemExit(128 + stop_signal[0])
+        raise SystemExit(1)
     except SystemExit:
         _mark_start_failure(args.round_id, job_id, "任务进程异常退出")
         raise

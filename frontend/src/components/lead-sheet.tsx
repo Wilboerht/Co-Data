@@ -193,6 +193,8 @@ export function LeadSheet({
     );
     setSourceRoundId(lead.source_round_id ? String(lead.source_round_id) : "none");
     setVerifyResult(null);
+    setMismatchResult(null);
+    setConfirmAction(null);
     syncedLeadIdRef.current = lead.id;
   }, [
     lead?.id,
@@ -214,7 +216,7 @@ export function LeadSheet({
   const identityDraft = identityChanged
     ? /^https?:\/\//i.test(identityValue)
       ? { accountId: "", platformHandle: "", profileUrl: identityValue }
-      : { accountId: accountId.trim(), platformHandle: identityValue, profileUrl: "" }
+      : { accountId: "", platformHandle: identityValue, profileUrl: "" }
     : {
         accountId: accountId.trim(),
         platformHandle: platformHandle.trim(),
@@ -351,7 +353,7 @@ export function LeadSheet({
   const convertMutation = useMutation({
     mutationFn: async (confirmMismatch: boolean) => {
       if (dirty) {
-        await api.updateLead(leadId, {
+        const updated = await api.updateLead(leadId, {
           platform,
           nickname: nickname.trim(),
           account_id: draftAccountId,
@@ -360,6 +362,7 @@ export function LeadSheet({
           source_round_id: sourceRoundId === "none" ? null : Number(sourceRoundId),
           expected_updated_at: lead?.updated_at ?? undefined,
         });
+        queryClient.setQueryData(["lead", leadId], updated);
       }
       return api.convertLead(leadId, {
         account_id: draftAccountId,
@@ -395,7 +398,7 @@ export function LeadSheet({
   const verifyMutation = useMutation({
     mutationFn: async (options: { apply?: boolean; confirmMismatch?: boolean } = {}) => {
       if (dirty) {
-        await api.updateLead(leadId, {
+        const updated = await api.updateLead(leadId, {
           platform,
           nickname: nickname.trim(),
           account_id: draftAccountId,
@@ -404,6 +407,7 @@ export function LeadSheet({
           source_round_id: sourceRoundId === "none" ? null : Number(sourceRoundId),
           expected_updated_at: lead?.updated_at ?? undefined,
         });
+        queryClient.setQueryData(["lead", leadId], updated);
       }
       return api.verifyLead(leadId, {
         provider,
@@ -471,6 +475,8 @@ export function LeadSheet({
     (platform !== (lead?.platform || "xhs") ||
       nickname !== (lead?.nickname || "") ||
       accountId !== (lead?.account_id || "") ||
+      platformHandle !== (lead?.platform_handle || "") ||
+      profileUrl !== (lead?.profile_url || "") ||
       identityText !== identityInitial ||
       sourceRoundId !== (lead?.source_round_id ? String(lead.source_round_id) : "none"));
   dirtyRef.current = dirty;
@@ -739,6 +745,8 @@ export function LeadSheet({
                         setPlatform(value);
                         setProvider(defaultProviderFor(value, accountId, profileUrl));
                         setVerifyResult(null);
+                        setMismatchResult(null);
+                        setConfirmAction(null);
                       }}
                       disabled={!editable}
                     >
@@ -762,9 +770,10 @@ export function LeadSheet({
                         value={identityText}
                         disabled={!editable}
                         onChange={(event) => {
-                          const value = event.target.value;
-                          setIdentityText(value);
-                          if (value.trim() !== identityInitial) setAccountId("");
+                          setIdentityText(event.target.value);
+                          setVerifyResult(null);
+                          setMismatchResult(null);
+                          setConfirmAction(null);
                         }}
                         placeholder="小红书号、抖音号或主页链接"
                         className="pr-9"
@@ -793,8 +802,27 @@ export function LeadSheet({
                           id="lead-account"
                           value={accountId}
                           disabled={!editable}
-                          onChange={(event) => setAccountId(event.target.value)}
+                          onChange={(event) => {
+                            setAccountId(event.target.value);
+                            setVerifyResult(null);
+                            setMismatchResult(null);
+                            setConfirmAction(null);
+                          }}
                           placeholder="采集接口使用的内部 ID，可校验后自动获取"
+                          autoComplete="off"
+                        />
+                        <Label htmlFor="lead-profile-url">主页链接</Label>
+                        <Input
+                          id="lead-profile-url"
+                          value={profileUrl}
+                          disabled={!editable}
+                          onChange={(event) => {
+                            setProfileUrl(event.target.value);
+                            setVerifyResult(null);
+                            setMismatchResult(null);
+                            setConfirmAction(null);
+                          }}
+                          placeholder="https://..."
                           autoComplete="off"
                         />
                       </div>
@@ -984,6 +1012,12 @@ export function LeadSheet({
                             {owner.username}
                           </SelectItem>
                         ))}
+                        {lead.owner_user_id != null &&
+                        !owners.some((owner) => owner.id === lead.owner_user_id) ? (
+                          <SelectItem value={String(lead.owner_user_id)}>
+                            {lead.owner_username || "未知用户"}
+                          </SelectItem>
+                        ) : null}
                       </SelectContent>
                     </Select>
                   </div>

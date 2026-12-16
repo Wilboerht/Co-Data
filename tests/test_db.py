@@ -1810,6 +1810,88 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(rows[0]["tags_manual"], "重点")
         self.assertEqual(rows[0]["remark"], "保留备注")
 
+    def test_transaction_savepoint_and_base_exception_rollback(self) -> None:
+        with self.db.transaction():
+            self.db._conn.execute(
+                "INSERT INTO keywords (word, category, enabled, created_at) "
+                "VALUES ('outer-a', '', 1, '2026-01-01')"
+            )
+            try:
+                with self.db.transaction():
+                    self.db._conn.execute(
+                        "INSERT INTO keywords (word, category, enabled, created_at) "
+                        "VALUES ('inner', '', 1, '2026-01-01')"
+                    )
+                    raise RuntimeError("inner failure")
+            except RuntimeError:
+                pass
+            self.db._conn.execute(
+                "INSERT INTO keywords (word, category, enabled, created_at) "
+                "VALUES ('outer-b', '', 1, '2026-01-01')"
+            )
+        words = {
+            row["word"]
+            for row in self.db._conn.execute("SELECT word FROM keywords").fetchall()
+        }
+        self.assertIn("outer-a", words)
+        self.assertIn("outer-b", words)
+        self.assertNotIn("inner", words)
+        try:
+            with self.db.transaction():
+                self.db._conn.execute(
+                    "INSERT INTO keywords (word, category, enabled, created_at) "
+                    "VALUES ('interrupted', '', 1, '2026-01-01')"
+                )
+                raise KeyboardInterrupt()
+        except KeyboardInterrupt:
+            pass
+        self.assertFalse(
+            self.db._conn.execute(
+                "SELECT 1 FROM keywords WHERE word = 'interrupted'"
+            ).fetchone()
+        )
+
+    def test_numeric_uid_remap_merges_creator_state(self) -> None:
+        self.db.upsert_creator_basic(
+            {"platform": "douyin", "user_id": "123456789", "nickname": "old"}
+        )
+        self.db.upsert_creator_basic(
+            {"platform": "douyin", "user_id": "MS4wLjABAAAAresolved", "nickname": "new"}
+        )
+        self.db._conn.execute(
+            "UPDATE creators SET follow_up_user_id = 1, cooperation_status = 'contacted', "
+            "cooperation_count = 2, profile_url = 'https://example.com/old' "
+            "WHERE platform = 'douyin' AND user_id = '123456789'"
+        )
+        self.db._conn.execute(
+            "INSERT INTO creator_emails "
+            "(platform, user_id, email, email_normalized, label, source, is_primary, "
+            " created_at, updated_at) VALUES "
+            "('douyin', '123456789', 'old@example.com', 'old@example.com', '', 'manual', 1, '2026-01-01', '2026-01-01')"
+        )
+        lead_id = self.db.create_lead(platform="douyin", nickname="lead")
+        self.db._conn.execute(
+            "UPDATE leads SET matched_platform = 'douyin', matched_user_id = '123456789' "
+            "WHERE id = ?",
+            (lead_id,),
+        )
+        self.db._conn.commit()
+        self.db.remap_note_authors(
+            "douyin", "123456789", "MS4wLjABAAAAresolved"
+        )
+        creator = self.db.get_creator("douyin", "MS4wLjABAAAAresolved")
+        self.assertIsNotNone(creator)
+        self.assertEqual(creator["follow_up_user_id"], 1)
+        self.assertEqual(creator["cooperation_status"], "contacted")
+        self.assertEqual(creator["cooperation_count"], 2)
+        self.assertIsNone(self.db.get_creator("douyin", "123456789"))
+        email = self.db._conn.execute(
+            "SELECT user_id FROM creator_emails WHERE email_normalized = 'old@example.com'"
+        ).fetchone()
+        self.assertEqual(email["user_id"], "MS4wLjABAAAAresolved")
+        lead = self.db.get_lead(lead_id)
+        self.assertEqual(lead["matched_user_id"], "MS4wLjABAAAAresolved")
+
     def test_schema_source_does_not_repeat_index_names(self) -> None:
         names = re.findall(
             r"CREATE (?:UNIQUE )?INDEX IF NOT EXISTS ([A-Za-z0-9_]+)", SCHEMA

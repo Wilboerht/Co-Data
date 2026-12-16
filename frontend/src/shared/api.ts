@@ -805,10 +805,12 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
     showSaveFilePicker?: (options: { suggestedName: string }) => Promise<WritableFileHandle>;
   }).showSaveFilePicker;
   if (picker && response.body) {
+    let readerStarted = false;
     try {
       const handle = await picker({ suggestedName: name });
       const writable = await handle.createWritable();
       const reader = response.body.getReader();
+      readerStarted = true;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
@@ -818,7 +820,7 @@ export async function downloadFile(url: string, fallbackName: string): Promise<v
       return;
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
-      throw error;
+      if (readerStarted) throw error;
     }
   }
   const blob = await response.blob();

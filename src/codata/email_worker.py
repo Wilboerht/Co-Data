@@ -389,92 +389,100 @@ def _send_one(
     public_url: str = "",
     signature: dict[str, Any] | None = None,
 ) -> str:
-    now_iso = now.isoformat()
-    account = {
-        "host": campaign["host"],
-        "port": campaign["port"],
-        "security": campaign["security"],
-        "username": campaign["username"],
-        "from_name": campaign["from_name"],
-        "from_email": campaign["from_email"],
-        "reply_to": campaign["reply_to"],
-        "auth_method": campaign.get("auth_method") or "password",
-        "oauth_tenant_id": campaign.get("oauth_tenant_id") or "",
-        "oauth_client_id": campaign.get("oauth_client_id") or "",
-    }
-    message_id = str(recipient.get("message_id") or "").strip()
-    if not message_id:
-        message_id = make_msgid(domain=str(campaign["from_email"]).split("@")[-1])
-        _update_recipient(db, int(recipient["id"]), message_id=message_id)
-        recipient["message_id"] = message_id
-    fingerprint = str(campaign.get("key_fingerprint") or "")
-    current_fingerprint = key_fingerprint()
-    if fingerprint and current_fingerprint and fingerprint != current_fingerprint:
-        raise EmailKeyError("加密密钥与发件账号不匹配，请重新保存 SMTP 密码")
-    password = get_smtp_credential(
-        campaign,
-        decrypt_secret(str(campaign.get("password_encrypted") or "")),
-    )
-    creator = db.get_creator(
-        str(recipient["creator_platform"]), str(recipient["creator_user_id"])
-    ) or {}
-    context = creator_context(
-        {
-            **creator,
-            "platform": recipient["creator_platform"],
-            "user_id": recipient["creator_user_id"],
-            "nickname": creator.get("nickname") or recipient["creator_nickname"],
+    try:
+        now_iso = now.isoformat()
+        account = {
+            "host": campaign["host"],
+            "port": campaign["port"],
+            "security": campaign["security"],
+            "username": campaign["username"],
+            "from_name": campaign["from_name"],
+            "from_email": campaign["from_email"],
+            "reply_to": campaign["reply_to"],
+            "auth_method": campaign.get("auth_method") or "password",
+            "oauth_tenant_id": campaign.get("oauth_tenant_id") or "",
+            "oauth_client_id": campaign.get("oauth_client_id") or "",
         }
-    )
-    context.update(
-        {
-            "account_name": (
-                campaign.get("account_label")
-                or campaign.get("from_name")
-                or campaign.get("from_email")
-                or ""
-            ),
-            "sender_name": campaign.get("from_name") or "",
-            "sender_email": campaign.get("from_email") or "",
-            "sender_title": campaign.get("sender_title") or "",
-            "sender_wechat": campaign.get("sender_wechat") or "",
+        message_id = str(recipient.get("message_id") or "").strip()
+        if not message_id:
+            message_id = make_msgid(domain=str(campaign["from_email"]).split("@")[-1])
+            _update_recipient(db, int(recipient["id"]), message_id=message_id)
+            recipient["message_id"] = message_id
+        fingerprint = str(campaign.get("key_fingerprint") or "")
+        current_fingerprint = key_fingerprint()
+        if fingerprint and current_fingerprint and fingerprint != current_fingerprint:
+            raise EmailKeyError("加密密钥与发件账号不匹配，请重新保存 SMTP 密码")
+        password = get_smtp_credential(
+            campaign,
+            decrypt_secret(str(campaign.get("password_encrypted") or "")),
+        )
+        creator = db.get_creator(
+            str(recipient["creator_platform"]), str(recipient["creator_user_id"])
+        ) or {}
+        context = creator_context(
+            {
+                **creator,
+                "platform": recipient["creator_platform"],
+                "user_id": recipient["creator_user_id"],
+                "nickname": creator.get("nickname") or recipient["creator_nickname"],
+            }
+        )
+        context.update(
+            {
+                "account_name": (
+                    campaign.get("account_label")
+                    or campaign.get("from_name")
+                    or campaign.get("from_email")
+                    or ""
+                ),
+                "sender_name": campaign.get("from_name") or "",
+                "sender_email": campaign.get("from_email") or "",
+                "sender_title": campaign.get("sender_title") or "",
+                "sender_wechat": campaign.get("sender_wechat") or "",
+            }
+        )
+        subject = render_template(str(campaign.get("subject") or ""), context)
+        body = render_template(str(campaign.get("body") or ""), context)
+        headers: dict[str, str] = {}
+        unsubscribe_url = ""
+        contact = str(campaign.get("reply_to") or campaign.get("from_email") or "")
+        if public_url:
+            token = db.create_email_unsubscribe_token(
+                email=str(recipient["email"]),
+                creator_platform=str(recipient["creator_platform"]),
+                creator_user_id=str(recipient["creator_user_id"]),
+                campaign_id=int(campaign["id"]),
+                recipient_id=int(recipient["id"]),
+            )
+            unsubscribe_url = (
+                f"{public_url.rstrip('/')}/api/email/unsubscribe?token={token}"
+            )
+            headers["List-Unsubscribe"] = f"<{unsubscribe_url}>"
+            headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
+        text_body, html_body = compose_email_bodies(
+            body=body,
+            signature=signature,
+            public_url=public_url,
+            unsubscribe_url=unsubscribe_url,
+            contact=contact,
+        )
+        send_kwargs: dict[str, Any] = {
+            "to": str(recipient["email"]),
+            "subject": subject,
+            "body": text_body,
+            "message_id": message_id,
         }
-    )
-    subject = render_template(str(campaign.get("subject") or ""), context)
-    body = render_template(str(campaign.get("body") or ""), context)
-    headers: dict[str, str] = {}
-    unsubscribe_url = ""
-    contact = str(campaign.get("reply_to") or campaign.get("from_email") or "")
-    if public_url:
-        token = db.create_email_unsubscribe_token(
-            email=str(recipient["email"]),
-            creator_platform=str(recipient["creator_platform"]),
-            creator_user_id=str(recipient["creator_user_id"]),
-            campaign_id=int(campaign["id"]),
-            recipient_id=int(recipient["id"]),
-        )
-        unsubscribe_url = (
-            f"{public_url.rstrip('/')}/api/email/unsubscribe?token={token}"
-        )
-        headers["List-Unsubscribe"] = f"<{unsubscribe_url}>"
-        headers["List-Unsubscribe-Post"] = "List-Unsubscribe=One-Click"
-    text_body, html_body = compose_email_bodies(
-        body=body,
-        signature=signature,
-        public_url=public_url,
-        unsubscribe_url=unsubscribe_url,
-        contact=contact,
-    )
-    send_kwargs: dict[str, Any] = {
-        "to": str(recipient["email"]),
-        "subject": subject,
-        "body": text_body,
-        "message_id": message_id,
-    }
-    if html_body:
-        send_kwargs["html_body"] = html_body
-    if headers:
-        send_kwargs["headers"] = headers
+        if html_body:
+            send_kwargs["html_body"] = html_body
+        if headers:
+            send_kwargs["headers"] = headers
+    except (EmailSendError, EmailKeyError):
+        raise
+    except Exception as exc:
+        raise EmailSendError(
+            "发送前准备失败，可稍后重试",
+            kind="transient",
+        ) from exc
     sender(account, password, **send_kwargs)
     tz = _account_timezone(campaign) or _campaign_timezone(campaign)
     sent_date = (now.astimezone(tz) if tz else now).date().isoformat()
@@ -906,7 +914,7 @@ def run_once(
                 status="pending",
                 claimed_at=None,
                 error_code="key",
-                error_message=str(exc)[:500],
+                error_message="邮件加密密钥不可用，请管理员检查配置",
                 next_attempt_at=None,
             )
             stats["paused"] += 1

@@ -751,7 +751,7 @@ class CooperationMixin:
         expected_updated_at: str | None = None,
         actor_user_id: int | None = None,
     ) -> dict[str, Any]:
-        with self._conn:
+        with self.transaction():
             case = self._cooperation_case_locked(case_id)
             if not case:
                 raise ValueError("合作记录不存在")
@@ -761,10 +761,19 @@ class CooperationMixin:
             if value == str(case["summary"] or ""):
                 return {"changed": False, "case_id": int(case_id)}
             now = utc_now()
-            self._conn.execute(
-                "UPDATE cooperation_cases SET summary = ?, updated_at = ? WHERE id = ?",
-                (value, now, int(case_id)),
-            )
+            if expected_updated_at is not None:
+                cur = self._conn.execute(
+                    "UPDATE cooperation_cases SET summary = ?, updated_at = ? "
+                    "WHERE id = ? AND updated_at = ?",
+                    (value, now, int(case_id), expected_updated_at),
+                )
+            else:
+                cur = self._conn.execute(
+                    "UPDATE cooperation_cases SET summary = ?, updated_at = ? WHERE id = ?",
+                    (value, now, int(case_id)),
+                )
+            if cur.rowcount != 1:
+                raise ValueError("合作记录已被其他人更新，请刷新后重试")
             self._add_cooperation_event_locked(
                 case_id,
                 "summary_updated",

@@ -65,6 +65,7 @@ import { Textarea } from "@/components/ui/textarea";
 const SMTP_PRESETS = [
   { value: "qq", label: "QQ 邮箱", host: "smtp.qq.com", port: 465, security: "ssl", auth_method: "password" },
   { value: "163", label: "163 邮箱", host: "smtp.163.com", port: 465, security: "ssl", auth_method: "password" },
+  { value: "aliyun_qiye", label: "阿里企业邮箱", host: "smtp.qiye.aliyun.com", port: 465, security: "ssl", auth_method: "password" },
   { value: "gmail", label: "Gmail", host: "smtp.gmail.com", port: 465, security: "ssl", auth_method: "password" },
   {
     value: "outlook",
@@ -329,6 +330,17 @@ function SuppressionSection() {
       </div>
       {query.isLoading ? (
         <Skeleton className="mx-4 h-20" />
+      ) : query.error ? (
+        <div className="p-4">
+          <ErrorState
+            message={query.error instanceof Error ? query.error.message : "加载退订邮箱失败"}
+            action={
+              <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+                ??
+              </Button>
+            }
+          />
+        </div>
       ) : items.length === 0 ? (
         <p className="px-4 text-sm text-muted-foreground">暂无退订邮箱。</p>
       ) : (
@@ -422,6 +434,10 @@ export function EmailPage() {
   const syncingFromUrlRef = useRef(false);
   const syncingTimerRef = useRef<number | null>(null);
   const searchInitialized = useRef(false);
+  const skipNextSearchSyncRef = useRef(false);
+  const searchInputRef = useRef("");
+  const [urlSyncTick, setUrlSyncTick] = useState(0);
+  searchInputRef.current = searchInput;
 
   useEffect(() => {
     const serialized = params.toString();
@@ -434,13 +450,18 @@ export function EmailPage() {
     syncingTimerRef.current = window.setTimeout(() => {
       syncingFromUrlRef.current = false;
       syncingTimerRef.current = null;
+      setUrlSyncTick((value) => value + 1);
     }, 400);
     const nextTab = params.get("tab");
     setTab(
       nextTab === "accounts" || nextTab === "templates" ? nextTab : "outbox",
     );
     setSelectedAccountId(params.get("account") ?? "");
-    setSearchInput(params.get("search") ?? "");
+    const nextSearchInput = params.get("search") ?? "";
+    if (nextSearchInput !== searchInputRef.current) {
+      skipNextSearchSyncRef.current = true;
+    }
+    setSearchInput(nextSearchInput);
     setSearch((params.get("search") ?? "").trim());
     setPlatform(params.get("platform") ?? "all");
     setOwner(params.get("owner") ?? "all");
@@ -455,7 +476,10 @@ export function EmailPage() {
       searchInitialized.current = true;
       return;
     }
-    if (syncingFromUrlRef.current) return;
+    if (skipNextSearchSyncRef.current) {
+      skipNextSearchSyncRef.current = false;
+      return;
+    }
     const timer = window.setTimeout(() => {
       setSearch(searchInput.trim());
       setPage(1);
@@ -483,7 +507,7 @@ export function EmailPage() {
       lastUrlRef.current = next.toString();
       setParams(next, { replace: true });
     }
-  }, [tab, selectedAccountId, search, platform, owner, roundId, status, page, params, setParams]);
+  }, [tab, selectedAccountId, search, platform, owner, roundId, status, page, params, setParams, urlSyncTick]);
 
   useEffect(
     () => () => {
@@ -607,7 +631,50 @@ export function EmailPage() {
     search || platform !== "all" || owner !== "all" ||
       roundId !== "all" || status,
   );
-  const selectedItems = Object.values(selected);
+  useEffect(() => {
+    const data = outboxQuery.data;
+    if (!data) return;
+    const latestByKey = new Map(
+      data.items.map((item) => [`${item.platform}|${item.user_id}`, item]),
+    );
+    setSelected((current) => {
+      let changed = false;
+      const next: Record<string, EmailOutboxItem> = {};
+      for (const [key, oldItem] of Object.entries(current)) {
+        const latest = latestByKey.get(key);
+        if (
+          !latest ||
+          !(
+            latest.status === "ready" ||
+            (latest.status === "pending" && latest.can_manage)
+          )
+        ) {
+          changed = true;
+          continue;
+        }
+        if (
+          latest.email !== oldItem.email ||
+          latest.status !== oldItem.status ||
+          latest.recipient_id !== oldItem.recipient_id ||
+          latest.can_manage !== oldItem.can_manage ||
+          latest.error_message !== oldItem.error_message
+        ) {
+          changed = true;
+        }
+        next[key] = latest;
+      }
+      return changed ? next : current;
+    });
+  }, [outboxQuery.data]);
+
+  const selectedItems = Object.values(selected)
+    .map((item) =>
+      items.find(
+        (latest) =>
+          latest.platform === item.platform && latest.user_id === item.user_id,
+      ),
+    )
+    .filter((item): item is EmailOutboxItem => Boolean(item));
   const readyItems = items.filter(
     (item) => item.status === "ready" && item.email,
   );
@@ -895,6 +962,10 @@ export function EmailPage() {
     }
     if (!accountReady) {
       toast.error("请先完成发件账号的 SMTP 连接测试并确保测试成功");
+      return;
+    }
+    if (workerQuery.isError || !workerQuery.data) {
+      toast.error("无法读取邮件后台状态，请稍后重试");
       return;
     }
     if (!emailSendingEnabled) {
@@ -1469,6 +1540,8 @@ export function EmailPage() {
                     title={
                       !accountReady
                         ? "请先完成发件账号的 SMTP 连接测试"
+                        : workerQuery.isError || !workerQuery.data
+                          ? "无法读取邮件后台状态，请稍后重试"
                         : !emailSendingEnabled
                           ? "CODATA_PUBLIC_URL 未配置或格式无效，自动邮件发送已禁用"
                           : undefined
@@ -1504,7 +1577,7 @@ export function EmailPage() {
                   <Skeleton key={index} className="h-10 w-full" />
                 ))}
               </div>
-            ) : outboxQuery.error ? (
+            ) : outboxQuery.error && !outboxQuery.data ? (
               <div className="p-4">
                 <ErrorState
                   message={
@@ -1681,6 +1754,8 @@ export function EmailPage() {
                                   title={
                                     !accountReady
                                       ? "请先完成发件账号的 SMTP 连接测试"
+                                      : workerQuery.isError || !workerQuery.data
+                                        ? "无法读取邮件后台状态，请稍后重试"
                                       : !emailSendingEnabled
                                         ? "CODATA_PUBLIC_URL 未配置或格式无效，自动邮件发送已禁用"
                                         : undefined

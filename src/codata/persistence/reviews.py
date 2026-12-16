@@ -223,10 +223,31 @@ class ReviewsMixin:
                     continue
                 item_changed = False
                 if updates:
+                    where = "round_id = ? AND platform = ? AND user_id = ?"
+                    where_params: list[Any] = [round_id, platform, user_id]
+                    if item.get("expected_updated_at") is not None:
+                        where += " AND updated_at = ?"
+                        where_params.append(item["expected_updated_at"])
+                    if item.get("expected_status") is not None:
+                        where += " AND status = ?"
+                        where_params.append(
+                            normalize_status(item["expected_status"], default="")
+                        )
                     cur = self._conn.execute(
-                        f"UPDATE creator_rounds SET {sets} WHERE round_id = ? AND platform = ? AND user_id = ?",
-                        [*values, round_id, platform, user_id],
+                        f"UPDATE creator_rounds SET {sets} WHERE {where}",
+                        [*values, *where_params],
                     )
+                    if cur.rowcount == 0:
+                        conflicts.append(
+                            {
+                                "platform": platform,
+                                "user_id": user_id,
+                                "reason": "updated_at",
+                                "status": current["status"],
+                                "updated_at": current["updated_at"],
+                            }
+                        )
+                        continue
                     item_changed = item_changed or cur.rowcount > 0
                     if status is not None:
                         previous_status = current["status"] if current else None

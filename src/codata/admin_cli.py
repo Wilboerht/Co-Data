@@ -21,7 +21,7 @@ from .email_crypto import default_key_path, key_fingerprint, load_key
 from .lead_identity import verify_lead_identity
 from .matching import backfill_matches
 from .platforms import load_registry
-from .processes import pid_alive
+from .processes import pid_alive, process_matches
 from .provider_audit import call_provider, provider_call_cost
 from .providers import build_provider
 
@@ -235,11 +235,20 @@ def _verify_backup(source: Path) -> dict:
     if manifest_path.is_file():
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if not isinstance(manifest, dict):
+                raise ValueError("manifest 根节点必须是对象")
         except (OSError, ValueError) as exc:
             errors.append(f"manifest.json 无法解析: {exc}")
         else:
             root = source.resolve()
-            for item in manifest.get("files") or []:
+            manifest_files = manifest.get("files") or []
+            if not isinstance(manifest_files, list):
+                errors.append("manifest files 字段格式不正确")
+                manifest_files = []
+            for item in manifest_files:
+                if not isinstance(item, dict):
+                    errors.append("manifest 文件项格式不正确")
+                    continue
                 relative = str(item.get("path") or "")
                 if not relative:
                     continue
@@ -250,7 +259,19 @@ def _verify_backup(source: Path) -> dict:
                     errors.append(f"缺少文件: {relative}")
                 elif _sha256(path) != item.get("sha256"):
                     errors.append(f"校验和不匹配: {relative}")
-            schema_version = manifest.get("schema_version", schema_version)
+            manifest_schema = manifest.get("schema_version")
+            if manifest_schema is not None:
+                try:
+                    manifest_schema = int(manifest_schema)
+                except (TypeError, ValueError):
+                    errors.append("manifest schema_version 格式不正确")
+                    manifest_schema = None
+                if manifest_schema is not None:
+                    if schema_version is not None and schema_version != manifest_schema:
+                        errors.append(
+                            f"数据库 schema v{schema_version} 与 manifest v{manifest_schema} 不一致"
+                        )
+                    schema_version = manifest_schema
             backup_key = manifest.get("email_key_fingerprint") or ""
             current_key = key_fingerprint() or ""
             if backup_key and current_key and backup_key != current_key:
@@ -270,6 +291,31 @@ def _verify_backup(source: Path) -> dict:
         "schema_version": schema_version,
         "has_manifest": manifest_path.is_file(),
     }
+
+
+def _chown_tree(path: Path, uid: int, gid: int) -> None:
+    if os.name == "nt" or not hasattr(os, "chown"):
+        return
+    try:
+        os.chown(path, uid, gid)
+        if path.is_dir():
+            for child in path.rglob("*"):
+                os.chown(child, uid, gid)
+    except OSError:
+        pass
+
+
+def _preserve_owner(path: Path, reference: Path, fallback: Path | None = None) -> None:
+    if os.name == "nt" or not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return
+    source = reference if reference.exists() else fallback
+    if source is None:
+        return
+    try:
+        stat = source.stat()
+    except OSError:
+        return
+    _chown_tree(path, stat.st_uid, stat.st_gid)
 
 
 def _backup(
@@ -391,6 +437,26 @@ def _restore(
             raise SystemExit(
                 "检测到面板仍在运行（data/.codata-web.lock），请先停止服务再恢复"
             )
+    try:
+        with Database(settings.output_dir) as active_db:
+            rows = active_db._conn.execute(
+                "SELECT id, round_id, pid, status FROM jobs "
+                "WHERE status IN ('pending', 'running')"
+            ).fetchall()
+            for active in rows:
+                active_pid = int(active["pid"] or 0)
+                if not active_pid:
+                    continue
+                if active["status"] == "running" and process_matches(
+                    active_pid, active["round_id"], active["id"]
+                ):
+                    raise SystemExit("检测到运行中的采集任务，请先停止任务再恢复数据")
+                if active["status"] == "pending" and pid_alive(active_pid):
+                    raise SystemExit("检测到活动采集任务，请先停止任务再恢复数据")
+    except SystemExit:
+        raise
+    except Exception:
+        pass
     runtime_env = runtime_env if runtime_env is not None else runtime_env_path()
     try:
         with Database(settings.output_dir) as db:
@@ -420,6 +486,7 @@ def _restore(
             if tmp.exists():
                 shutil.rmtree(tmp, ignore_errors=True)
             shutil.copytree(src, tmp)
+            _preserve_owner(tmp, dst, settings.output_dir)
             old = settings.output_dir / f".{name}.restore-old-{uuid.uuid4().hex[:8]}"
             if dst.exists():
                 os.replace(dst, old)
@@ -429,11 +496,13 @@ def _restore(
 
         stage_dir("cooperation_attachments")
         stage_dir("email_assets")
+        stage_dir("raw")
         env_src = source_dir / ".env"
         if env_src.is_file():
             env_tmp = project_root / f".env.restore-tmp-{uuid.uuid4().hex[:8]}"
             env_old = project_root / f".env.restore-old-{uuid.uuid4().hex[:8]}"
             shutil.copy2(env_src, env_tmp)
+            _preserve_owner(env_tmp, project_root / ".env", project_root)
             if (project_root / ".env").exists():
                 os.replace(project_root / ".env", env_old)
             os.replace(env_tmp, project_root / ".env")
@@ -445,11 +514,13 @@ def _restore(
             runtime_tmp = runtime_env.with_name(f".runtime.restore-tmp-{uuid.uuid4().hex[:8]}")
             runtime_old = runtime_env.with_name(f".runtime.restore-old-{uuid.uuid4().hex[:8]}")
             shutil.copy2(runtime_src, runtime_tmp)
+            _preserve_owner(runtime_tmp, runtime_env, runtime_env.parent)
             if runtime_env.exists():
                 os.replace(runtime_env, runtime_old)
             os.replace(runtime_tmp, runtime_env)
             staged.append((runtime_env, runtime_old, None))
             print(f"已恢复: {runtime_env}")
+        _preserve_owner(temp_db, target_db, settings.output_dir)
         for suffix in ("-wal", "-shm", "-journal"):
             (settings.output_dir / f"codata.sqlite{suffix}").unlink(missing_ok=True)
         os.replace(temp_db, target_db)

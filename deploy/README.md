@@ -175,30 +175,22 @@ sudo ufw status
 
 ```bash
 sudo install -d -o codata -g codata -m 700 /var/backups/codata
-sudo /opt/codata/.venv/bin/python - <<'PY'
-import sqlite3
-from pathlib import Path
-src = Path('/opt/codata/data/codata.sqlite')
-dst = Path('/var/backups/codata') / f'codata-{__import__("datetime").date.today()}.sqlite'
-target = sqlite3.connect(dst)
-source = sqlite3.connect(src)
-try:
-    source.backup(target)
-finally:
-    target.close(); source.close()
-PY
-sudo tar -czf /var/backups/codata/env-$(date +%F).tar.gz -C /opt/codata --ignore-failed-read .env data/runtime.env
-sudo tar -czf /var/backups/codata/assets-$(date +%F).tar.gz -C /opt/codata/data --ignore-failed-read cooperation_attachments email_assets
-sudo chmod 600 /var/backups/codata/*
+sudo env CODATA_ROOT=/opt/codata \
+  CODATA_ENV_FILE=/opt/codata/data/runtime.env \
+  CODATA_EMAIL_KEY_FILE=/etc/codata/email.key \
+  /opt/codata/.venv/bin/codata-admin backup --out /var/backups/codata
 ```
 
-合作附件存放在 `data/cooperation_attachments/`，恢复数据库时请同时恢复对应日期的附件包。也可以直接运行 `sudo -u codata /opt/codata/.venv/bin/codata-admin backup --out /var/backups/codata`，它会同时备份数据库、`.env`、`data/runtime.env` 和附件，并生成带 SHA-256 校验和的 `manifest.json`。`codata-admin backup-verify --path <备份目录>` 可随时校验；`codata-admin status` 查看数据库/任务/备份/磁盘状态；`codata-admin config-check` 报告 Host/Origin/Cookie 的危险组合。
+合作附件存放在 `data/cooperation_attachments/`，原始响应存放在 `data/raw/`，邮箱 Logo 存放在 `data/email_assets/`；`codata-admin backup` 会同时备份数据库、`.env`、`data/runtime.env`、附件、Logo 和 `raw`，并生成带 SHA-256 校验和的 `manifest.json`。`codata-admin backup-verify --path <备份目录>` 可随时校验；`codata-admin status` 查看数据库/任务/备份/磁盘状态；`codata-admin config-check` 报告 Host/Origin/Cookie 的危险组合。
 
-恢复时先停服务，再执行（会自动备份当前数据库、清理 WAL/SHM、校验恢复后的完整性）：
+恢复时先停服务，并使用与 systemd 相同的环境变量以 root 执行（恢复过程会保留原目录/文件属主，自动备份当前数据库、校验 manifest/schema、清理 WAL/SHM 并校验恢复后的完整性）：
 
 ```bash
 sudo systemctl stop codata
-sudo -u codata /opt/codata/.venv/bin/codata-admin restore --from /var/backups/codata/codata-YYYYMMDD-HHMMSS --yes
+sudo env CODATA_ROOT=/opt/codata \
+  CODATA_ENV_FILE=/opt/codata/data/runtime.env \
+  CODATA_EMAIL_KEY_FILE=/etc/codata/email.key \
+  /opt/codata/.venv/bin/codata-admin restore --from /var/backups/codata/codata-YYYYMMDD-HHMMSS --yes
 sudo systemctl start codata
 ```
 

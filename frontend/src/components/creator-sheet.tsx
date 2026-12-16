@@ -60,7 +60,7 @@ export function CreatorSheet({
   statuses: StatusDef[];
   cooperationStatuses: CooperationStatusDef[];
   onClose: () => void;
-  onCancelSwitch?: (roundId: number) => void;
+  onCancelSwitch?: (roundId: number, detailKey?: string) => void;
 }) {
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -72,17 +72,54 @@ export function CreatorSheet({
   const [dirty, setDirty] = useState(false);
   const [cooperationDirty, setCooperationDirty] = useState(false);
   const [activeRoundId, setActiveRoundId] = useState(roundId);
+  const [activeDetailKey, setActiveDetailKey] = useState(detailKey);
   const [closeConfirmOpen, setCloseConfirmOpen] = useState(false);
   const [switchConfirmOpen, setSwitchConfirmOpen] = useState(false);
-  const [platform, userId] = detailKey.split("|");
+  const [pendingSwitch, setPendingSwitch] = useState<{
+    roundId: number;
+    detailKey: string;
+  } | null>(null);
+  const switchResolvedRef = useRef(false);
+  const [platform, userId] = activeDetailKey.split("|");
   useEffect(() => {
-    if (roundId === activeRoundId) return;
+    if (roundId === activeRoundId && detailKey === activeDetailKey) {
+      if (pendingSwitch) setPendingSwitch(null);
+      return;
+    }
     if (dirtyRef.current || cooperationDirtyRef.current) {
+      if (
+        !pendingSwitch ||
+        pendingSwitch.roundId !== roundId ||
+        pendingSwitch.detailKey !== detailKey
+      ) {
+        setPendingSwitch({ roundId, detailKey });
+      }
+      switchResolvedRef.current = false;
       setSwitchConfirmOpen(true);
       return;
     }
     setActiveRoundId(roundId);
-  }, [roundId, activeRoundId]);
+    setActiveDetailKey(detailKey);
+  }, [roundId, detailKey, activeRoundId, activeDetailKey, pendingSwitch]);
+  const cancelSwitch = () => {
+    const previousRound = activeRoundId;
+    const previousKey = activeDetailKey;
+    setPendingSwitch(null);
+    setSwitchConfirmOpen(false);
+    onCancelSwitch?.(previousRound, previousKey);
+  };
+  const confirmSwitch = () => {
+    if (!pendingSwitch) return;
+    dirtyRef.current = false;
+    cooperationDirtyRef.current = false;
+    setDirty(false);
+    setCooperationDirty(false);
+    switchResolvedRef.current = true;
+    setPendingSwitch(null);
+    setSwitchConfirmOpen(false);
+    setActiveRoundId(pendingSwitch.roundId);
+    setActiveDetailKey(pendingSwitch.detailKey);
+  };
   const detail = useQuery({
     queryKey: ["creator", activeRoundId, platform, userId],
     queryFn: () => api.getCreator(activeRoundId, platform, userId),
@@ -192,7 +229,21 @@ export function CreatorSheet({
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-        <AlertDialog open={switchConfirmOpen} onOpenChange={setSwitchConfirmOpen}>
+        <AlertDialog
+          open={switchConfirmOpen}
+          onOpenChange={(open) => {
+            if (open) {
+              setSwitchConfirmOpen(true);
+              return;
+            }
+            if (switchResolvedRef.current) {
+              switchResolvedRef.current = false;
+              setSwitchConfirmOpen(false);
+              return;
+            }
+            cancelSwitch();
+          }}
+        >
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>
@@ -207,8 +258,7 @@ export function CreatorSheet({
             <AlertDialogFooter>
               <AlertDialogCancel
                 onClick={() => {
-                  setSwitchConfirmOpen(false);
-                  onCancelSwitch?.(activeRoundId);
+                  cancelSwitch();
                 }}
               >
                 返回原{canCollect ? "轮次" : "资料"}
@@ -216,12 +266,7 @@ export function CreatorSheet({
               <AlertDialogAction
                 variant="destructive"
                 onClick={() => {
-                  dirtyRef.current = false;
-                  cooperationDirtyRef.current = false;
-                  setDirty(false);
-                  setCooperationDirty(false);
-                  setSwitchConfirmOpen(false);
-                  setActiveRoundId(roundId);
+                  confirmSwitch();
                 }}
               >
                 放弃修改并切换
@@ -256,6 +301,31 @@ function CreatorDetailForm({
   const [tags, setTags] = useState(detail.tags_manual || "");
   const [remark, setRemark] = useState(detail.remark || "");
   const [descExpanded, setDescExpanded] = useState(false);
+  const initialBase = {
+    status: detail.status || "pending",
+    match_direction: detail.match_direction || "",
+    tags_manual: detail.tags_manual || "",
+    remark: detail.remark || "",
+    updated_at: detail.updated_at || "",
+  };
+  const [base, setBase] = useState(initialBase);
+  const [conflict, setConflict] = useState(false);
+  const baseRef = useRef(base);
+  const localRef = useRef({
+    status: initialBase.status,
+    direction: initialBase.match_direction,
+    tags: initialBase.tags_manual,
+    remark: initialBase.remark,
+  });
+  localRef.current = { status, direction, tags, remark };
+  const onDirtyChangeRef = useRef(onDirtyChange);
+  onDirtyChangeRef.current = onDirtyChange;
+  useEffect(
+    () => () => {
+      onDirtyChangeRef.current(false);
+    },
+    [],
+  );
   const [pendingOwner, setPendingOwner] = useState<{ userId: number | null; username: string } | null>(null);
   const { user } = useAuth();
   const canCollect = user?.role === "admin" || Boolean(user?.can_collect);
@@ -309,19 +379,65 @@ function CreatorDetailForm({
 
   useEffect(() => {
     const key = `${detail.platform}|${detail.user_id}`;
-    if (loadedKey.current === key) return;
-    loadedKey.current = key;
-    setStatus(detail.status || "pending");
-    setDirection(detail.match_direction || "");
-    setTags(detail.tags_manual || "");
-    setRemark(detail.remark || "");
-    setDescExpanded(false);
-  }, [detail]);
+    const server = {
+      status: detail.status || "pending",
+      match_direction: detail.match_direction || "",
+      tags_manual: detail.tags_manual || "",
+      remark: detail.remark || "",
+      updated_at: detail.updated_at || "",
+    };
+    if (loadedKey.current !== key) {
+      loadedKey.current = key;
+      baseRef.current = server;
+      setBase(server);
+      setStatus(server.status);
+      setDirection(server.match_direction);
+      setTags(server.tags_manual);
+      setRemark(server.remark);
+      setConflict(false);
+      setDescExpanded(false);
+      return;
+    }
+    const previous = baseRef.current;
+    const serverChanged =
+      server.status !== previous.status ||
+      server.match_direction !== previous.match_direction ||
+      server.tags_manual !== previous.tags_manual ||
+      server.remark !== previous.remark;
+    const versionChanged = server.updated_at !== previous.updated_at;
+    if (!serverChanged && !versionChanged) return;
+    const local = localRef.current;
+    const localDirty =
+      local.status !== previous.status ||
+      local.direction !== previous.match_direction ||
+      local.tags !== previous.tags_manual ||
+      local.remark !== previous.remark;
+    baseRef.current = server;
+    setBase(server);
+    if (!serverChanged) return;
+    if (!localDirty) {
+      setStatus(server.status);
+      setDirection(server.match_direction);
+      setTags(server.tags_manual);
+      setRemark(server.remark);
+      setConflict(false);
+    } else {
+      setConflict(true);
+    }
+  }, [
+    detail.platform,
+    detail.user_id,
+    detail.status,
+    detail.match_direction,
+    detail.tags_manual,
+    detail.remark,
+    detail.updated_at,
+  ]);
 
-  const statusDirty = status !== (detail.status || "pending");
-  const directionDirty = direction !== (detail.match_direction || "");
-  const tagsDirty = tags !== (detail.tags_manual || "");
-  const remarkDirty = remark !== (detail.remark || "");
+  const statusDirty = status !== base.status;
+  const directionDirty = direction !== base.match_direction;
+  const tagsDirty = tags !== base.tags_manual;
+  const remarkDirty = remark !== base.remark;
   const reviewDirty = statusDirty || directionDirty || tagsDirty || remarkDirty;
   const dirty = reviewDirty;
 
@@ -345,12 +461,22 @@ function CreatorDetailForm({
       if (tagsDirty) payload.tags_manual = tags;
       if (remarkDirty) payload.remark = remark;
       if (reviewDirty) {
-        if (statusDirty) payload.expected_status = detail.status;
-        payload.expected_updated_at = detail.updated_at || undefined;
+        if (statusDirty) payload.expected_status = base.status;
+        payload.expected_updated_at = base.updated_at || undefined;
       }
       return api.updateCreator(roundId, detail.platform, detail.user_id, payload);
     },
     onSuccess: async (updated) => {
+      const server = {
+        status: updated.status || "pending",
+        match_direction: updated.match_direction || "",
+        tags_manual: updated.tags_manual || "",
+        remark: updated.remark || "",
+        updated_at: updated.updated_at || "",
+      };
+      baseRef.current = server;
+      setBase(server);
+      setConflict(false);
       await onSaved(updated);
       toast.success("已自动保存", { id: "creator-autosave" });
     },
@@ -364,15 +490,21 @@ function CreatorDetailForm({
   });
 
   useEffect(() => {
-    if (!reviewDirty || mutation.isPending || mutation.isError) return;
+    if (!reviewDirty || conflict || mutation.isPending || mutation.isError) return;
     const timer = window.setTimeout(() => mutation.mutate(), 500);
     return () => window.clearTimeout(timer);
   }, [
     reviewDirty,
+    conflict,
     status,
     direction,
     tags,
     remark,
+    base.status,
+    base.match_direction,
+    base.tags_manual,
+    base.remark,
+    base.updated_at,
     mutation.isPending,
     mutation.isError,
     mutation.mutate,
@@ -554,6 +686,38 @@ function CreatorDetailForm({
           </div>
         ))}
       </div>
+
+      {conflict ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
+          <span>服务器上的审核字段已更新，请选择保留本地修改或采用服务器版本。</span>
+          <div className="flex gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setConflict(false);
+              }}
+            >
+              保留本地修改
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setStatus(base.status);
+                setDirection(base.match_direction);
+                setTags(base.tags_manual);
+                setRemark(base.remark);
+                setConflict(false);
+              }}
+            >
+              采用服务器版本
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-3 border bg-muted/20 px-3 py-2.5">

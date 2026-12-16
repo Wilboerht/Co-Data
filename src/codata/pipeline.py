@@ -38,6 +38,7 @@ class Pipeline:
         self._target_cleanup: (
             tuple[int, int, set[str]] | None
         ) = None
+        self._target_stubs: set[tuple[str, str]] = set()
         self._closed = False
 
     def close(self) -> None:
@@ -60,8 +61,10 @@ class Pipeline:
             return
         round_id, job_id, attempted = state
         self.db.discard_unattempted_note_hits(round_id, job_id, attempted)
-        self.db.cleanup_orphans(keep_enriched=False)
+        self.db.delete_unfetched_creators(self._target_stubs)
+        self.db.cleanup_orphans(keep_enriched=True)
         self._target_cleanup = None
+        self._target_stubs.clear()
 
     @staticmethod
     def estimate(
@@ -160,13 +163,13 @@ class Pipeline:
 
         try:
             summary = self._run(round_id, round_row, job_id, refresh_users=refresh_users, force=force)
-        except Exception as exc:
+        except BaseException as exc:
             try:
                 self._cleanup_target_run()
             except Exception:
                 pass
             current = self.db.get_job(job_id)
-            cancelled = isinstance(exc, JobCancelled) or (
+            cancelled = isinstance(exc, (JobCancelled, KeyboardInterrupt)) or (
                 current is not None and current.get("status") == "cancelled"
             )
             message = "任务已取消" if cancelled else str(exc)
@@ -323,6 +326,8 @@ class Pipeline:
             return self._finish_completed_target(
                 round_id, round_row, job_id, target_new, target_enriched_before
             )
+        if target_new is not None:
+            self.db.cleanup_target_stubs()
         existing_creator_ids = (
             self.db.existing_creator_keys(platform) if target_new is not None else set()
         )
@@ -334,6 +339,7 @@ class Pipeline:
             if target_new is not None
             else None
         )
+        self._target_stubs = set()
         previous_creators = int(self.db.round_summary(round_id).get("creators") or 0)
 
         candidates = self._provider_candidates(platform, requested)
@@ -452,7 +458,20 @@ class Pipeline:
                         if not note.get("note_id"):
                             continue
                         if author:
-                            self.db.upsert_creator_basic(author, commit=False)
+                            if target_new is not None:
+                                author_platform = str(
+                                    author.get("platform") or platform
+                                )
+                                author_key = str(author.get("user_id") or "")
+                                if author_key:
+                                    self._target_stubs.add(
+                                        (author_platform, author_key)
+                                    )
+                            self.db.upsert_creator_basic(
+                                author,
+                                commit=False,
+                                marker_job_id=job_id if target_new is not None else None,
+                            )
                         self.db.upsert_note(note, commit=False)
                         author_id = str(
                             note.get("author_id")
@@ -689,17 +708,6 @@ class Pipeline:
             stage = f"完成（失败 {failures} 次）"
         else:
             stage = "完成"
-        if not self.db.finish_job(
-            job_id,
-            round_id,
-            status="done",
-            stage=stage,
-            progress_done=total_progress,
-            cost=job_cost,
-            round_cost=round_cost,
-            finished_at=utc_now(),
-        ):
-            raise JobCancelled("任务已取消")
         updates: dict[str, Any] = {}
         if requested in {"auto", "cheapest", "default"}:
             updates["provider"] = requested
@@ -707,8 +715,21 @@ class Pipeline:
             updates["provider"] = requested
         if snapshot_updated and search_complete and target_new is None:
             updates["latest_run_id"] = job_id
-        self.db.update_round(round_id, **updates)
+        with self.db.transaction():
+            if not self.db.finish_job(
+                job_id,
+                round_id,
+                status="done",
+                stage=stage,
+                progress_done=total_progress,
+                cost=job_cost,
+                round_cost=round_cost,
+                finished_at=utc_now(),
+            ):
+                raise JobCancelled("任务已取消")
+            self.db.update_round(round_id, **updates)
         self._target_cleanup = None
+        self._target_stubs.clear()
 
         summary = {
             "round_id": round_id,

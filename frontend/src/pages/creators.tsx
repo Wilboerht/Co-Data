@@ -280,6 +280,17 @@ export function CreatorsPage() {
   const [batchTagsMode, setBatchTagsMode] = useState<"keep" | "set" | "clear">("keep");
   const [batchOwner, setBatchOwner] = useState("keep");
   const [batchCloseConfirmOpen, setBatchCloseConfirmOpen] = useState(false);
+  const resetBatchForm = () => {
+    setBatchReviewStatus("none");
+    setBatchCooperationStatus("keep");
+    setBatchDirection("");
+    setBatchDirectionMode("keep");
+    setBatchRemark("");
+    setBatchRemarkMode("keep");
+    setBatchTags("");
+    setBatchTagsMode("keep");
+    setBatchOwner("keep");
+  };
   const detailKey = params.get("creator");
   const detailRoundParam = params.get("creator_round");
   const parsedDetailRound = detailRoundParam ? Number(detailRoundParam) : NaN;
@@ -291,6 +302,7 @@ export function CreatorsPage() {
   const filtersInitializedRef = useRef(false);
   const sortInitializedRef = useRef(false);
   const syncingTimerRef = useRef<number | null>(null);
+  const [urlSyncTick, setUrlSyncTick] = useState(0);
 
   useEffect(() => {
     const serialized = canonicalSearch(params);
@@ -303,6 +315,7 @@ export function CreatorsPage() {
     syncingTimerRef.current = window.setTimeout(() => {
       syncingFromUrlRef.current = false;
       syncingTimerRef.current = null;
+      setUrlSyncTick((value) => value + 1);
     }, 400);
     const roundValue = params.get("round");
     const parsedRound = roundValue ? Number(roundValue) : NaN;
@@ -418,7 +431,7 @@ export function CreatorsPage() {
     if (canonicalSearch(currentParams) === lastUrlRef.current) return;
     setPage(1);
     setSelected({});
-  }, [roundFilter, platform, debouncedSearch, statusFilter, cooperationFilter, cooperationStaleDays, tierFilter, directionFilter, sourceFilter, sourceMode, labelFilter, ownerFilter, minFans, maxFans, onlyUnenriched, needsAction]);
+  }, [roundFilter, platform, debouncedSearch, statusFilter, cooperationFilter, cooperationStaleDays, tierFilter, directionFilter, sourceFilter, sourceMode, labelFilter, ownerFilter, minFans, maxFans, onlyUnenriched, needsAction, urlSyncTick]);
 
   useEffect(() => {
     if (!sortInitializedRef.current) {
@@ -426,8 +439,9 @@ export function CreatorsPage() {
       return;
     }
     if (syncingFromUrlRef.current) return;
+    if (canonicalSearch(currentParams) === lastUrlRef.current) return;
     setPage(1);
-  }, [sort, order]);
+  }, [sort, order, urlSyncTick]);
 
   useEffect(() => {
     if (syncingFromUrlRef.current) return;
@@ -439,7 +453,7 @@ export function CreatorsPage() {
     roundFilter, platform, page, pageSize, debouncedSearch, statusFilter, cooperationFilter,
     cooperationStaleDays, tierFilter, directionFilter, sourceFilter, sourceMode, labelFilter,
     ownerFilter, minFans, maxFans, onlyUnenriched, needsAction, sort, order,
-    detailKey, detailRoundParam, params, setParams,
+    detailKey, detailRoundParam, params, setParams, urlSyncTick,
   ]);
 
   useEffect(
@@ -457,9 +471,9 @@ export function CreatorsPage() {
 
   useEffect(() => {
     if (!batchOpen) {
-      setBatchReviewStatus("none");
-      setBatchCooperationStatus("keep");
+      resetBatchForm();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batchOpen]);
 
   useEffect(() => {
@@ -870,6 +884,7 @@ export function CreatorsPage() {
     const next = new URLSearchParams(params);
     next.set("creator", item.key);
     if (item.round_id != null) next.set("creator_round", String(item.round_id));
+    lastUrlRef.current = canonicalSearch(next);
     setParams(next, { replace: true });
   };
 
@@ -1459,7 +1474,7 @@ export function CreatorsPage() {
           <div className="space-y-2 p-6">
             {Array.from({ length: 6 }).map((_, index) => <Skeleton key={index} className="h-9 w-full" />)}
           </div>
-        ) : creatorsQuery.error ? (
+        ) : creatorsQuery.error && !creatorsQuery.data ? (
           <ErrorState
                     message={creatorsQuery.error instanceof Error ? creatorsQuery.error.message : "加载达人失败"}
                     action={<Button variant="outline" size="sm" onClick={() => void creatorsQuery.refetch()}>重试</Button>}
@@ -1723,6 +1738,7 @@ export function CreatorsPage() {
               variant="destructive"
               onClick={() => {
                 setBatchCloseConfirmOpen(false);
+                resetBatchForm();
                 setBatchOpen(false);
               }}
             >
@@ -1776,11 +1792,14 @@ export function CreatorsPage() {
             const next = new URLSearchParams(params);
             next.delete("creator");
             next.delete("creator_round");
+            lastUrlRef.current = canonicalSearch(next);
             setParams(next, { replace: true });
           }}
-          onCancelSwitch={(previousRoundId) => {
+          onCancelSwitch={(previousRoundId, previousDetailKey) => {
             const next = new URLSearchParams(params);
+            if (previousDetailKey) next.set("creator", previousDetailKey);
             next.set("creator_round", String(previousRoundId));
+            lastUrlRef.current = canonicalSearch(next);
             setParams(next, { replace: true });
           }}
         />

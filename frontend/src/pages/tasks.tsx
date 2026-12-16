@@ -213,6 +213,8 @@ export function TasksPage() {
               size="sm"
               onClick={() => {
                 setSearch("");
+                setStatusFilter("all");
+                setShowArchived(false);
                 if (roundParam !== null) {
                   const next = new URLSearchParams(params);
                   next.delete("round");

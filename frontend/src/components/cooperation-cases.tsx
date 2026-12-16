@@ -389,6 +389,12 @@ function CaseDetail({
   useEffect(() => {
     onDirtyChange(draftsDirty);
   }, [draftsDirty, onDirtyChange]);
+  useEffect(
+    () => () => {
+      onDirtyChange(false);
+    },
+    [onDirtyChange],
+  );
 
   useEffect(() => {
     setSummary(item.summary || "");

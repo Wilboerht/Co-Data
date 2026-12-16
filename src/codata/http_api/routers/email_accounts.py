@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter
+from ...email_sender import validate_from_identity
 from ..common import (
     Any,
     CreatorEmailCreateRequest,
@@ -49,6 +50,7 @@ def create_email_account(
     actor: dict[str, Any] = Depends(require_email_sender),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
+    _enforce_action_limit(f"email-account-create:{actor['id']}")
     scope = payload.scope.strip().lower() or "personal"
     if (
         payload.security.strip().lower() == "none"
@@ -59,12 +61,13 @@ def create_email_account(
         raise HTTPException(403, "只有管理员可以创建共享发件账号")
     try:
         validate_microsoft_oauth_account(payload.model_dump())
+        validate_from_identity(payload.model_dump())
     except EmailSendError as exc:
         raise HTTPException(400, str(exc)) from exc
     try:
         token = encrypt_secret(payload.password)
     except EmailKeyError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise HTTPException(400, "邮件加密密钥不可用，请联系管理员") from exc
     policy = _account_policy({}, payload, creating=True)
     try:
         account_id = db.create_email_account(
@@ -159,13 +162,14 @@ def update_email_account(
         fields.update(_account_policy(row, payload))
     try:
         validate_microsoft_oauth_account({**row, **fields})
+        validate_from_identity({**row, **fields})
     except EmailSendError as exc:
         raise HTTPException(400, str(exc)) from exc
     if payload.password:
         try:
             fields["password_encrypted"] = encrypt_secret(payload.password)
         except EmailKeyError as exc:
-            raise HTTPException(400, str(exc)) from exc
+            raise HTTPException(400, "邮件加密密钥不可用，请联系管理员") from exc
         fields["key_fingerprint"] = key_fingerprint() or ""
     password_changed = bool(payload.password)
     try:
@@ -218,12 +222,19 @@ def test_email_account(
     actor: dict[str, Any] = Depends(require_email_sender),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    _enforce_action_limit(f"email-test:{actor['id']}:{account_id}")
+    _enforce_action_limit(f"email-test:{actor['id']}")
     row = _email_account_for_actor(db, account_id, actor)
     if not row:
         raise HTTPException(404, "发件账号不存在")
     if not bool(row.get("enabled")):
         raise HTTPException(400, "发件账号已停用")
+    can_manage = bool(
+        actor.get("role") == "admin"
+        or (
+            row.get("scope") != "shared"
+            and int(row.get("owner_user_id") or 0) == int(actor["id"])
+        )
+    )
     password = _account_password(row)
     target = payload.send_test_to.strip()
     if (
@@ -243,9 +254,11 @@ def test_email_account(
         credential = get_smtp_credential(row, password)
         result = test_smtp(row, credential, send_test_to=target)
     except EmailSendError as exc:
-        db.mark_email_account_test(account_id, str(exc))
-        if getattr(exc, "kind", "") == "auth":
-            db.mark_email_account_auth_failed(account_id, str(exc))
+        message = str(exc)
+        if can_manage:
+            db.mark_email_account_test(account_id, message)
+            if getattr(exc, "kind", "") == "auth":
+                db.mark_email_account_auth_failed(account_id, message)
         db.audit(
             actor["id"],
             "email.account_tested",
@@ -255,8 +268,9 @@ def test_email_account(
             details={"ok": False},
         )
         raise HTTPException(400, str(exc)) from exc
-    db.mark_email_account_test(account_id, None)
-    db.clear_email_account_auth(account_id)
+    if can_manage:
+        db.mark_email_account_test(account_id, None)
+        db.clear_email_account_auth(account_id)
     db.audit(
         actor["id"],
         "email.account_tested",

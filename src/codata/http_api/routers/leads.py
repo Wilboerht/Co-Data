@@ -153,7 +153,7 @@ def create_lead(
             try:
                 match_lead_against_creators(db, lead_id, actor_id=actor["id"])
             except Exception as exc:
-                match_error = str(exc)
+                match_error = _public_error(exc)
                 print(f"[lead-match] 线索 {lead_id} 匹配失败: {exc}")
         db.audit(
             actor["id"],
@@ -334,7 +334,7 @@ def update_lead(
         try:
             match_lead_against_creators(db, lead_id, actor_id=actor["id"])
         except Exception as exc:
-            match_error = str(exc)
+            match_error = _public_error(exc)
             print(f"[lead-match] 线索 {lead_id} 匹配失败: {exc}")
     db.audit(
         actor["id"],

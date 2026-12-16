@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -81,8 +82,8 @@ def process_matches(
     if not pid or round_id is None or job_id is None:
         return False
     text = process_command_line(pid)
-    return (
-        "codata.jobs" in text
-        and f"--round-id {round_id}" in text
-        and f"--job-id {job_id}" in text
-    )
+    if "codata.jobs" not in text:
+        return False
+    round_pattern = rf"(?:^|\s)--round-id\s+{int(round_id)}(?=\s|$)"
+    job_pattern = rf"(?:^|\s)--job-id\s+{int(job_id)}(?=\s|$)"
+    return bool(re.search(round_pattern, text) and re.search(job_pattern, text))

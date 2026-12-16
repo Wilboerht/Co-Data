@@ -19,7 +19,7 @@ class AuditMixin:
         details: dict[str, Any] | None = None,
     ) -> None:
         try:
-            with self._conn:
+            with self.transaction():
                 self._conn.execute(
                     """
                     INSERT INTO audit_log (user_id, action, target, ip, user_agent, details, ts)

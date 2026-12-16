@@ -459,7 +459,7 @@ class EmailAccountsMixin:
         actor_user_id: int | None = None,
     ) -> dict[str, Any]:
         now = utc_now()
-        with self._conn:
+        with self.transaction():
             row = self._conn.execute(
                 """
                 SELECT r.*, c.auto_mark_contacted, c.name AS campaign_name,
@@ -497,26 +497,30 @@ class EmailAccountsMixin:
                     .date()
                     .isoformat()
                 )
-                self._conn.execute(
+                cur = self._conn.execute(
                     """
                     UPDATE email_recipients SET status = 'sent', sent_at = ?,
                         sent_date = ?, claimed_at = NULL, error_code = '',
                         error_message = '', next_attempt_at = NULL, updated_at = ?
-                    WHERE id = ?
+                    WHERE id = ? AND status = 'failed' AND error_code = 'unknown'
                     """,
                     (now, sent_date, now, int(recipient_id)),
                 )
+                if cur.rowcount != 1:
+                    raise ValueError("收件人状态已变化，请刷新后重试")
             else:
-                self._conn.execute(
+                cur = self._conn.execute(
                     """
                     UPDATE email_recipients SET status = 'failed',
                         claimed_at = NULL, error_code = 'confirmed_not_delivered',
-                        error_message = '人工确认未送达，可手动重试',
+                        error_message = '人工确认未送达，已手动处理',
                         next_attempt_at = NULL, updated_at = ?
-                    WHERE id = ?
+                    WHERE id = ? AND status = 'failed' AND error_code = 'unknown'
                     """,
                     (now, int(recipient_id)),
                 )
+                if cur.rowcount != 1:
+                    raise ValueError("收件人状态已变化，请刷新后重试")
         self.sync_email_creator_state(
             str(row["creator_platform"]), str(row["creator_user_id"])
         )

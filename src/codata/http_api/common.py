@@ -731,7 +731,7 @@ def _account_password(row: dict[str, Any]) -> str:
     try:
         return decrypt_secret(str(row.get("password_encrypted") or ""))
     except EmailKeyError as exc:
-        raise HTTPException(400, str(exc)) from exc
+        raise HTTPException(400, "邮件加密密钥不可用，请联系管理员") from exc
 
 
 
@@ -1303,6 +1303,50 @@ def _ensure_creator_exists(
 
 
 
+def _acquire_web_lock(output_dir: Path) -> Path:
+    output_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = output_dir / ".codata-web.lock"
+    payload = json.dumps(
+        {"pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat()},
+        ensure_ascii=False,
+    )
+    for _attempt in range(2):
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(payload)
+                handle.flush()
+                os.fsync(handle.fileno())
+            return lock_path
+        except FileExistsError:
+            existing: dict[str, Any] = {}
+            for _ in range(10):
+                try:
+                    existing = json.loads(lock_path.read_text(encoding="utf-8"))
+                    if int(existing.get("pid") or 0):
+                        break
+                except (OSError, ValueError, TypeError):
+                    pass
+                time.sleep(0.05)
+            existing_pid = int(existing.get("pid") or 0)
+            if existing_pid and pid_alive(existing_pid):
+                raise SystemExit(
+                    f"另一个 codata-web 正在运行（PID {existing_pid}），"
+                    "请先停止旧实例"
+                )
+            lock_path.unlink(missing_ok=True)
+    raise SystemExit("无法获取 codata-web 运行锁，请检查 data/.codata-web.lock")
+
+
+def _release_web_lock(lock_path: Path) -> None:
+    try:
+        current = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        current = {}
+    if int(current.get("pid") or 0) == os.getpid():
+        lock_path.unlink(missing_ok=True)
+
+
 def main() -> None:
     import argparse
 
@@ -1312,32 +1356,7 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8501)
     args, _ = parser.parse_known_args()
-    lock_path = settings.output_dir / ".codata-web.lock"
-    lock_payload = json.dumps(
-        {"pid": os.getpid(), "started_at": datetime.now(timezone.utc).isoformat()},
-        ensure_ascii=False,
-    )
-    acquired = False
-    for _attempt in range(2):
-        try:
-            with lock_path.open("x", encoding="utf-8") as handle:
-                handle.write(lock_payload)
-            acquired = True
-            break
-        except FileExistsError:
-            try:
-                existing = json.loads(lock_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                existing = {}
-            existing_pid = int(existing.get("pid") or 0)
-            if existing_pid and pid_alive(existing_pid):
-                raise SystemExit(
-                    f"另一个 codata-web 正在运行（PID {existing_pid}），"
-                    "请先停止旧实例"
-                )
-            lock_path.unlink(missing_ok=True)
-    if not acquired:
-        raise SystemExit("无法获取 codata-web 运行锁，请检查 data/.codata-web.lock")
+    lock_path = _acquire_web_lock(settings.output_dir)
     threading.Thread(
         target=start_email_worker,
         args=(settings,),
@@ -1349,11 +1368,6 @@ def main() -> None:
             "codata.api_server:app", host=args.host, port=args.port, reload=False
         )
     finally:
-        try:
-            current = json.loads(lock_path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            current = {}
-        if int(current.get("pid") or 0) == os.getpid():
-            lock_path.unlink(missing_ok=True)
+        _release_web_lock(lock_path)
 
 __all__ = [name for name in globals() if not name.startswith("__")]

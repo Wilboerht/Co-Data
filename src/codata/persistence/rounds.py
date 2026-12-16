@@ -431,7 +431,7 @@ class RoundsMixin:
         if not updates:
             return
         sets = ", ".join(f"{key} = ?" for key in updates)
-        with self._conn:
+        with self._write():
             self._conn.execute(f"UPDATE rounds SET {sets} WHERE id = ?", [*updates.values(), round_id])
 
     def round_author_stats(
@@ -617,20 +617,26 @@ class RoundsMixin:
         stale: list[int] = []
         for row in rows:
             raw = row["heartbeat_at"] or row["started_at"] or row["created_at"]
-            try:
-                last = datetime.fromisoformat(str(raw))
-            except (TypeError, ValueError):
-                continue
-            if last.tzinfo is None:
-                last = last.replace(tzinfo=timezone.utc)
-            if last >= cutoff:
-                continue
-            if row["status"] == "running" and process_matches(
-                row["pid"], row["round_id"], row["id"]
-            ):
-                continue
-            if row["status"] == "pending" and pid_alive(row["pid"]):
-                continue
+            if row["status"] == "running" and row["pid"]:
+                if process_matches(row["pid"], row["round_id"], row["id"]):
+                    continue
+                # A running job whose recorded process is gone is stale
+                # immediately, even if its heartbeat is still recent.
+            else:
+                try:
+                    last = datetime.fromisoformat(str(raw))
+                except (TypeError, ValueError):
+                    continue
+                if last.tzinfo is None:
+                    last = last.replace(tzinfo=timezone.utc)
+                if last >= cutoff:
+                    continue
+                if row["status"] == "pending" and pid_alive(row["pid"]):
+                    continue
+                if row["status"] == "running" and row["pid"] and process_matches(
+                    row["pid"], row["round_id"], row["id"]
+                ):
+                    continue
             finished = utc_now()
             stage = "启动超时" if row["status"] == "pending" else "执行超时"
             error = "任务进程已失联，系统已自动标记失败"
@@ -744,7 +750,7 @@ class RoundsMixin:
             return
         updates.setdefault("heartbeat_at", utc_now())
         sets = ", ".join(f"{key} = ?" for key in updates)
-        with self._conn:
+        with self._write():
             self._conn.execute(f"UPDATE jobs SET {sets} WHERE id = ?", [*updates.values(), job_id])
 
     def finish_job(
@@ -761,7 +767,7 @@ class RoundsMixin:
         finished_at: str | None = None,
     ) -> bool:
         finished = finished_at or utc_now()
-        with self._conn:
+        with self._write():
             cur = self._conn.execute(
                 """
                 UPDATE jobs SET status = ?, stage = ?, error = ?,

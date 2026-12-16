@@ -36,6 +36,27 @@ class ConnectionMixin:
             raise RuntimeError(
                 "检测到 codata-web 正在运行，请先停止服务再执行数据库迁移"
             )
+        try:
+            rows = self._conn.execute(
+                "SELECT id, round_id, pid, status FROM jobs "
+                "WHERE status IN ('pending', 'running')"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = []
+        for row in rows:
+            job_pid = int(row["pid"] or 0)
+            if not job_pid:
+                continue
+            if row["status"] == "running" and process_matches(
+                job_pid, row["round_id"], row["id"]
+            ):
+                raise RuntimeError(
+                    "检测到运行中的采集任务，请先停止任务再执行数据库迁移"
+                )
+            if row["status"] == "pending" and job_pid != os.getpid() and pid_alive(job_pid):
+                raise RuntimeError(
+                    "检测到活动采集任务，请先停止任务再执行数据库迁移"
+                )
 
     def _acquire_startup_lock(self) -> sqlite3.Connection:
         lock_path = self.root / ".codata-schema.lock.sqlite"
@@ -1515,19 +1536,34 @@ class ConnectionMixin:
     @contextmanager
     def transaction(self):
         if self._conn.in_transaction:
-            yield
+            depth = int(getattr(self, "_transaction_depth", 0)) + 1
+            self._transaction_depth = depth
+            savepoint = f"codata_sp_{depth}"
+            self._conn.execute(f"SAVEPOINT {savepoint}")
+            try:
+                yield
+            except BaseException:
+                self._conn.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
+                self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+                raise
+            else:
+                self._conn.execute(f"RELEASE SAVEPOINT {savepoint}")
+            finally:
+                self._transaction_depth = max(0, depth - 1)
             return
         self._conn.execute("BEGIN IMMEDIATE")
         try:
             yield
-        except Exception:
+        except BaseException:
             self._conn.rollback()
             raise
         else:
             self._conn.commit()
 
     def _write(self, commit: bool = True):
-        return self._conn if commit else nullcontext()
+        if not commit or self._conn.in_transaction:
+            return nullcontext()
+        return self._conn
 
     def close(self) -> None:
         self._conn.close()

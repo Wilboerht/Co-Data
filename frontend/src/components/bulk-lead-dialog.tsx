@@ -169,6 +169,7 @@ export function parseLeadText(
   const invalid: InvalidLine[] = [];
   let headers = 0;
   let headerMap: HeaderMap | null = null;
+  let headerRaw = "";
 
   readDelimitedRows(text).forEach(({ raw, line, cells }) => {
     const trimmed = raw.trim();
@@ -178,6 +179,7 @@ export function parseLeadText(
       urlIndex < 0 && cells.some((cell) => HEADER_TOKENS.has(headerKey(cell)));
     if (isHeader) {
       headers += 1;
+      headerRaw = trimmed;
       const next: HeaderMap = {};
       cells.forEach((cell, cellIndex) => {
         const field = COLUMN_ALIASES[headerKey(cell)];
@@ -246,7 +248,7 @@ export function parseLeadText(
     });
   });
 
-  return { items, invalid, headers };
+  return { items, invalid, headers, headerRaw };
 }
 
 export function BulkLeadDialog({
@@ -350,7 +352,8 @@ export function BulkLeadDialog({
           return { line: item?.line ?? error.index, raw: item?.raw ?? "", error: error.error };
         });
         setResult({ created: data.created, revived, existing, matchErrors, failures });
-        setText(failures.map((failure) => failure.raw).join("\n"));
+        const retryHeader = parsed.headerRaw ? `${parsed.headerRaw}\n` : "";
+        setText(`${retryHeader}${failures.map((failure) => failure.raw).join("\n")}`);
         toast.warning(`${summary || "未写入"}，${failures.length} 条失败`);
         await onCreated();
         return;
