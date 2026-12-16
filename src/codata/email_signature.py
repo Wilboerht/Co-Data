@@ -176,8 +176,6 @@ def compose_email_bodies(
             "\n\n---\n如不希望再收到此类邮件，请点击退订："
             + unsubscribe_url
         )
-    else:
-        text += "\n\n---\n如不希望再收到此类邮件，请直接回复本邮件退订。"
 
     if not signature_enabled:
         return text, None
@@ -198,12 +196,7 @@ def compose_email_bodies(
             'style="color:#57534e;text-decoration:underline;">点击退订</a>。</p></div>'
         )
     else:
-        unsubscribe_html = (
-            '<div style="margin-top:22px;padding-top:14px;'
-            'border-top:1px solid #e7e5e4;">'
-            '<p style="margin:0;font-size:12px;line-height:1.6;color:#78716c;">'
-            "如不希望再收到此类邮件，请直接回复本邮件退订。</p></div>"
-        )
+        unsubscribe_html = ""
     body_html = _body_to_html(body)
     document = (
         '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'

@@ -62,7 +62,7 @@ class EmailSignatureTests(unittest.TestCase):
             contact="reply@example.com",
         )
         self.assertIsNone(html_body)
-        self.assertIn("回复本邮件退订", text)
+        self.assertNotIn("退订", text)
         self.assertNotIn("Moidas", text)
 
 
