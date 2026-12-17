@@ -86,6 +86,7 @@ function accountPolicyLabel(account: EmailAccount) {
   const isDefault =
     account.daily_limit === 0 &&
     account.min_interval_seconds === 60 &&
+    (account.jitter_seconds ?? 30) === 30 &&
     account.window_start === "09:00" &&
     account.window_end === "18:00" &&
     [...account.weekdays].sort((a, b) => a - b).join(",") === defaultWeekdays &&
@@ -94,12 +95,16 @@ function accountPolicyLabel(account: EmailAccount) {
   return [
     account.daily_limit > 0 ? `每日 ${account.daily_limit} 封` : "每日不限",
     `间隔 ${account.min_interval_seconds}s`,
+    account.jitter_seconds && account.jitter_seconds !== 30
+      ? `抖动 ${account.jitter_seconds}s`
+      : null,
     `${account.window_start}–${account.window_end}`,
     `周${[...account.weekdays]
       .sort((a, b) => a - b)
       .map((day) => WEEKDAYS.find((item) => item.value === day)?.label || day)
       .join("")}`,
     account.auto_mark_contacted ? null : "不自动标记",
+    account.timezone === "Asia/Shanghai" ? null : `时区 ${account.timezone}`,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -565,7 +570,11 @@ export function EmailPage() {
   const publicUrlMutation = useMutation({
     mutationFn: (publicUrl: string) => api.updateEmailPublicUrl(publicUrl),
     onSuccess: async (data) => {
-      toast.success("对外访问地址已保存，自动发件已重新就绪");
+      toast.success(
+        data.email_public_url_valid
+          ? "对外访问地址已保存，自动发件已就绪"
+          : "对外访问地址已清空，自动发件已暂停",
+      );
       setPublicUrlInput(data.email_public_url ?? "");
       queryClient.setQueryData(["settings"], data);
       await queryClient.invalidateQueries({ queryKey: ["settings"] });
@@ -847,11 +856,35 @@ export function EmailPage() {
           }
         />
 
+        {tab === "outbox" && (accountsQuery.isError || templatesQuery.isError) ? (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            无法读取发件账号或模板：
+            {accountsQuery.error instanceof Error
+              ? accountsQuery.error.message
+              : templatesQuery.error instanceof Error
+                ? templatesQuery.error.message
+                : "请稍后重试"}
+          </div>
+        ) : null}
+
+        {tab === "outbox" && settingsQuery.isError ? (
+          <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+            无法读取发件设置：
+            {settingsQuery.error instanceof Error
+              ? settingsQuery.error.message
+              : "请稍后重试"}
+          </div>
+        ) : null}
+
         {tab === "outbox" && !accountsQuery.isLoading && !templatesQuery.isLoading ? (
           <EmailReadinessCard
             isAdmin={isAdmin}
             publicUrl={publicUrlInput}
-            publicUrlValid={settingsQuery.data?.email_public_url_valid !== false}
+            publicUrlValid={
+              settingsQuery.isError
+                ? false
+                : settingsQuery.data?.email_public_url_valid === true
+            }
             workerError={workerQuery.isError}
             workerStale={workerQuery.data?.stale === true && settingsQuery.data?.email_public_url_valid === true}
             workerLastTickAt={workerQuery.data?.last_tick_at}

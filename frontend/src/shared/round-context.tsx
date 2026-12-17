@@ -57,9 +57,13 @@ export function RoundProvider({ children }: { children: ReactNode }) {
   );
   const query = useQuery({ queryKey: ["bootstrap"], queryFn: loadBootstrap });
   const [roundId, setRoundIdState] = useState<number | null>(() => {
-    const saved = window.localStorage.getItem("codata_round");
-    const parsed = saved ? Number(saved) : NaN;
-    return Number.isFinite(parsed) ? parsed : null;
+    try {
+      const saved = window.localStorage.getItem("codata_round");
+      const parsed = saved ? Number(saved) : NaN;
+      return Number.isFinite(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
   });
 
   const rounds = query.data?.rounds ?? [];
@@ -107,6 +111,8 @@ export function RoundProvider({ children }: { children: ReactNode }) {
         ["dashboard"],
         ["activity"],
         ["creators"],
+        ["creator"],
+        ["cooperation-case"],
         ["facets"],
         ["action-queue"],
         ["bootstrap"],
@@ -131,6 +137,8 @@ export function RoundProvider({ children }: { children: ReactNode }) {
         ["dashboard"],
         ["activity"],
         ["creators"],
+        ["creator"],
+        ["cooperation-case"],
         ["facets"],
         ["action-queue"],
         ["bootstrap"],
@@ -157,13 +165,21 @@ export function RoundProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (roundId !== null) {
-      window.localStorage.setItem("codata_round", String(roundId));
+      try {
+        window.localStorage.setItem("codata_round", String(roundId));
+      } catch {
+        // storage unavailable or full
+      }
     }
   }, [roundId]);
 
   const setRoundId = useCallback((id: number) => {
     setRoundIdState(id);
-    window.localStorage.setItem("codata_round", String(id));
+    try {
+      window.localStorage.setItem("codata_round", String(id));
+    } catch {
+      // storage unavailable or full
+    }
   }, []);
 
   const refreshRounds = useCallback(async () => {

@@ -8,7 +8,7 @@ import { canonicalSearch } from "@/shared/query-string";
 import { fmtDateTime, fmtNumber } from "@/shared/format";
 import { useAuth } from "@/shared/auth-context";
 import { useRound } from "@/shared/round-context";
-import type { Lead, LeadOwner, LeadQuery } from "@/shared/types";
+import type { LeadOwner, LeadQuery } from "@/shared/types";
 import { EmptyState, ErrorState, Page, PageHeader, Section } from "@/components/page";
 import { LeadStatusBadge } from "@/components/lead-status-badge";
 import { MultiSelect } from "@/components/multi-select";

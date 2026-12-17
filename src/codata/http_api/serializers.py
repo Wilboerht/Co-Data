@@ -533,7 +533,11 @@ def _detail_payload(db: Database, round_id: int, platform: str, user_id: str) ->
                     "comments": note.get("comments") or 0,
                     "shares": note.get("shares") or 0,
                     "url": note.get("url") or "",
-                    "keywords": note.get("keywords") or [],
+                    "keywords": (
+                        note.get("keywords") or []
+                        if _round_names_visible()
+                        else []
+                    ),
                 }
                 for note in detail.get("notes") or []
             ],

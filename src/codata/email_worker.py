@@ -16,7 +16,7 @@ from .db import Database, utc_now
 from .email_crypto import EmailKeyError, decrypt_secret, key_fingerprint
 from .email_sender import EmailSendError, get_smtp_credential, send_plain_email
 from .email_signature import compose_email_bodies
-from .email_templates import creator_context, render_template
+from .email_templates import creator_context, render_template, sender_context
 from .platform_scope import platform_scope
 
 TICK_SECONDS = 5
@@ -427,20 +427,7 @@ def _send_one(
                 "nickname": creator.get("nickname") or recipient["creator_nickname"],
             }
         )
-        context.update(
-            {
-                "account_name": (
-                    campaign.get("account_label")
-                    or campaign.get("from_name")
-                    or campaign.get("from_email")
-                    or ""
-                ),
-                "sender_name": campaign.get("from_name") or "",
-                "sender_email": campaign.get("from_email") or "",
-                "sender_title": campaign.get("sender_title") or "",
-                "sender_wechat": campaign.get("sender_wechat") or "",
-            }
-        )
+        context.update(sender_context(campaign))
         subject = render_template(str(campaign.get("subject") or ""), context)
         body = render_template(str(campaign.get("body") or ""), context)
         headers: dict[str, str] = {}
@@ -657,6 +644,7 @@ def run_once(
     creator_cooldown_days: int = 90,
     public_url: str = "",
     require_public_url: bool = False,
+    heartbeat: Callable[[], None] | None = None,
 ) -> dict[str, int]:
     now = now or datetime.now(timezone.utc)
     now_iso = now.isoformat()
@@ -679,8 +667,11 @@ def run_once(
                a.password_encrypted, a.key_fingerprint, a.from_name, a.from_email,
                a.auth_method, a.oauth_tenant_id, a.oauth_client_id,
                a.reply_to, a.daily_limit AS account_daily_limit,
+               a.last_test_at AS account_last_test_at,
+               a.last_test_error AS account_last_test_error,
                a.min_interval_seconds AS account_min_interval,
                a.label AS account_label, a.sender_title, a.sender_wechat,
+               a.sender_contact_name,
                a.timezone AS account_timezone,
                a.window_start AS account_window_start,
                a.window_end AS account_window_end,
@@ -733,6 +724,14 @@ def run_once(
         if str(campaign.get("account_auth_error") or "").strip():
             db.pause_email_campaign(
                 int(campaign["id"]), "发件账号认证失败，请更新密码后恢复"
+            )
+            stats["paused"] += 1
+            continue
+        if not campaign.get("account_last_test_at") or str(
+            campaign.get("account_last_test_error") or ""
+        ).strip():
+            db.pause_email_campaign(
+                int(campaign["id"]), "发件账号连接配置已变更，请重新测试后恢复"
             )
             stats["paused"] += 1
             continue
@@ -893,6 +892,11 @@ def run_once(
             stats["skipped"] += 1
             continue
         try:
+            if heartbeat is not None:
+                try:
+                    heartbeat()
+                except Exception:
+                    logger.exception("email worker heartbeat update failed")
             _send_one(
                 db,
                 campaign,
@@ -902,6 +906,11 @@ def run_once(
                 public_url=public_url,
                 signature=signature,
             )
+            if heartbeat is not None:
+                try:
+                    heartbeat()
+                except Exception:
+                    logger.exception("email worker heartbeat update failed")
             stats["sent"] += 1
             sent_total += 1
         except EmailKeyError as exc:
@@ -988,6 +997,7 @@ def start_email_worker(settings: Settings) -> None:
                     creator_cooldown_days=settings.email_creator_cooldown_days,
                     public_url=settings.public_url,
                     require_public_url=True,
+                    heartbeat=lambda: db.renew_email_worker(owner),
                 )
                 try:
                     db.record_email_worker_tick(owner)

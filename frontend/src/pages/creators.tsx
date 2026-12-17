@@ -211,7 +211,7 @@ function sanitizeStaleDays(value: string): string {
 export function CreatorsPage() {
   const { user } = useAuth();
   const canCollect = user?.role === "admin" || Boolean(user?.can_collect);
-  const { meta, rounds, round, refreshRounds, loading, error: bootstrapError } = useRound();
+  const { meta, rounds, refreshRounds, loading, error: bootstrapError } = useRound();
   const queryClient = useQueryClient();
   const [params, setParams] = useSearchParams();
   const statuses = meta?.statuses ?? [];
@@ -379,7 +379,11 @@ export function CreatorsPage() {
   }, [facetsQuery.data, platform]);
 
   useEffect(() => {
-    window.localStorage.setItem("codata_columns_v5", JSON.stringify(visibleColumns));
+    try {
+      window.localStorage.setItem("codata_columns_v5", JSON.stringify(visibleColumns));
+    } catch {
+      // storage unavailable or full
+    }
   }, [visibleColumns]);
 
   useEffect(() => {

@@ -587,9 +587,25 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
         ),
         "tags_json": json.dumps(
             [
-                str(item)
+                (
+                    first_str(
+                        item.get("name"),
+                        item.get("title"),
+                        item.get("tag"),
+                    )
+                    if isinstance(item, dict)
+                    else str(item).strip()
+                )
                 for item in (merged.get("profile_tags") or merged.get("tags") or [])
-                if str(item).strip()
+                if (
+                    first_str(
+                        item.get("name"),
+                        item.get("title"),
+                        item.get("tag"),
+                    )
+                    if isinstance(item, dict)
+                    else str(item).strip()
+                )
             ],
             ensure_ascii=False,
         ),
@@ -604,6 +620,7 @@ def normalize_xhs_user(payload: Any, user_id: str = "") -> dict[str, Any]:
             merged.get("red_official_verify_content"),
             merged.get("verification_name"),
             merged.get("verification_category"),
+            merged.get("verification_text"),
         ),
         "profile_url": first_str(
             merged.get("profile_url"), merged.get("profileUrl")

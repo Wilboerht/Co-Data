@@ -30,12 +30,13 @@ def provider_call_cost(
         unit_tokens = provider.user_cost_tokens
         price = provider.user_price
     reported = int(getattr(client, "last_cost", 0) or 0)
+    cost_known = getattr(client, "last_cost_known", None)
     tokens = reported
-    if tokens <= 0 and fallback:
+    if tokens <= 0 and fallback and cost_known is not True:
         tokens = unit_tokens * attempts
     native = (
         float(price.amount) * attempts
-        if price is not None and (reported > 0 or fallback)
+        if price is not None and (reported > 0 or (fallback and cost_known is not True))
         else 0.0
     )
     return {

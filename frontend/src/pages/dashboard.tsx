@@ -84,6 +84,7 @@ export function DashboardPage() {
   const refreshDashboard = () => {
     void dashboard.refetch();
     void queryClient.invalidateQueries({ queryKey: ["activity"] });
+    void queryClient.invalidateQueries({ queryKey: ["action-queue"] });
   };
 
   useEffect(() => {
@@ -122,7 +123,7 @@ export function DashboardPage() {
     setSearchParams(params, { replace: true });
   };
 
-  if (dashboard.isLoading) {
+  if (dashboard.isLoading || loading) {
     return (
       <Page>
         <PageHeader title="工作台" description="正在加载最新数据…" />

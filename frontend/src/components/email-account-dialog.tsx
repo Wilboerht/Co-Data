@@ -82,6 +82,7 @@ export function EmailAccountDialog({
         min_interval_seconds: account.min_interval_seconds,
         sender_title: account.sender_title,
         sender_wechat: account.sender_wechat,
+        sender_contact_name: account.sender_contact_name,
         timezone: account.timezone,
         window_start: account.window_start,
         window_end: account.window_end,
@@ -147,11 +148,30 @@ export function EmailAccountDialog({
 
   const mutation = useMutation({
     mutationFn: (_testAfterSave: boolean) => {
-      const payload = { ...form };
-      if (account && !payload.password) delete payload.password;
-      return account
-        ? api.updateEmailAccount(account.id, payload)
-        : api.createEmailAccount(payload);
+      const payload: Partial<EmailAccountInput> = { ...form };
+      if (account) {
+        if (!payload.password) delete payload.password;
+        const connectionKeys = [
+          "from_email",
+          "host",
+          "port",
+          "security",
+          "username",
+          "auth_method",
+          "oauth_tenant_id",
+          "oauth_client_id",
+        ] as const;
+        for (const key of connectionKeys) {
+          if (
+            String(payload[key] ?? "") ===
+            String(account[key] ?? "")
+          ) {
+            delete payload[key];
+          }
+        }
+        return api.updateEmailAccount(account.id, payload);
+      }
+      return api.createEmailAccount(payload as EmailAccountInput);
     },
     onSuccess: async (saved, testAfterSave) => {
       setDirty(false);
@@ -165,6 +185,7 @@ export function EmailAccountDialog({
       try {
         await api.testEmailAccount(saved.id, "");
         toast.success("账号已保存，SMTP 连接验证成功");
+        await onSaved(saved);
         close(true);
       } catch (error) {
         toast.error(
@@ -183,6 +204,9 @@ export function EmailAccountDialog({
     !form.from_email ||
     !form.host ||
     !form.username ||
+    !Number.isInteger(form.port) ||
+    form.port < 1 ||
+    form.port > 65535 ||
     (!account && !form.password) ||
     (form.auth_method === "microsoft_oauth" &&
       (!form.oauth_tenant_id || !form.oauth_client_id)) ||
@@ -247,16 +271,30 @@ export function EmailAccountDialog({
                     </button>
                   </div>
                 </div>
-                <div className="space-y-2 sm:col-span-2">
+                <div className="space-y-2">
                   <Label htmlFor="account-from-name">发件人显示名称（选填）</Label>
                   <Input
                     id="account-from-name"
                     value={form.from_name ?? ""}
                     onChange={(event) => markDirty({ from_name: event.target.value })}
+                    placeholder="例如：NIHPLOD Brand Media Department"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    邮件头部显示的发件人，对应 {"{{from_name}}"}。
+                  </p>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="account-contact-name">联系人姓名（正文/落款）</Label>
+                  <Input
+                    id="account-contact-name"
+                    value={form.sender_contact_name ?? ""}
+                    onChange={(event) =>
+                      markDirty({ sender_contact_name: event.target.value })
+                    }
                     placeholder="例如：Jessi Zhang"
                   />
                   <p className="text-xs text-muted-foreground">
-                    收件人看到的发件人名称，会用于邮件头部和模板变量 {"{{sender_name}}"}。
+                    用于 {"{{contact_name}}"} / {"{{sender_name}}"}，未填时回退发件人显示名称。
                   </p>
                 </div>
               </div>
@@ -603,9 +641,9 @@ export function EmailAccountDialog({
                             value={form.min_interval_seconds ?? 60}
                             onChange={(event) =>
                               markDirty({
-                                min_interval_seconds: Math.max(
-                                  1,
-                                  Number(event.target.value) || 1,
+                                min_interval_seconds: Math.min(
+                                  3600,
+                                  Math.max(1, Number(event.target.value) || 1),
                                 ),
                               })
                             }

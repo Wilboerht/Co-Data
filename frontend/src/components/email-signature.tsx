@@ -20,18 +20,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 
-const EMPTY_SIGNATURE: EmailSignatureInput = {
-  enabled: false,
-  brand_name: "",
-  tagline: "",
-  website: "",
-  contact_email: "",
-  contact_phone: "",
-  contact_wechat: "",
-  address: "",
-  footer_text: "",
-  accent_color: "#1c1917",
-};
 
 function toInput(signature: EmailSignature): EmailSignatureInput {
   return {
@@ -196,6 +184,10 @@ function SignatureEditor({
     onDirtyChange(dirty);
   }, [dirty, onDirtyChange]);
 
+  useEffect(() => {
+    setPreviewHtml("");
+  }, [form, logoUrl]);
+
   const patch = (value: Partial<EmailSignatureInput>) =>
     setForm((current) => ({ ...current, ...value }));
 
@@ -281,6 +273,7 @@ function SignatureEditor({
             <input
               ref={fileRef}
               type="file"
+              aria-label="?????? Logo"
               accept="image/png,image/jpeg,image/webp"
               className="sr-only"
               onChange={(event) => {

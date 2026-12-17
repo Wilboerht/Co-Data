@@ -439,6 +439,7 @@ class Pipeline:
                             provider = replacement
                             provider_index = replacement_index
                             consecutive_failures = 0
+                            search_failures = max(0, search_failures - 1)
                             search_state = {}
                             page = 1
                             continue
@@ -859,7 +860,13 @@ class Pipeline:
         client = getattr(provider_obj, "client", None)
         attempts = getattr(client, "last_attempts", 0)
         attempt_count = max(1, int(attempts or 1))
-        actual_cost = int(getattr(client, "last_cost", 0) or 0) or cost * attempt_count
+        reported_cost = int(getattr(client, "last_cost", 0) or 0)
+        cost_known = getattr(client, "last_cost_known", None)
+        actual_cost = (
+            reported_cost
+            if cost_known is True
+            else (reported_cost or cost * attempt_count)
+        )
         native_amount = (
             float(cost_native.amount) * (actual_cost / cost if cost else attempt_count)
             if cost_native is not None

@@ -11,8 +11,10 @@ TEMPLATE_VARIABLES = (
     ("user_id", "平台用户 ID"),
     ("fans", "粉丝数"),
     ("profile_url", "主页链接"),
-    ("account_name", "发件账号名称"),
-    ("sender_name", "发件人名称"),
+    ("from_name", "发件人显示名称"),
+    ("contact_name", "联系人姓名"),
+    ("sender_name", "联系人姓名（未填时回退发件人显示名称）"),
+    ("account_name", "发件人显示名称（兼容变量）"),
     ("sender_email", "发件邮箱"),
     ("sender_title", "发件人职位"),
     ("sender_wechat", "发件人微信"),
@@ -39,6 +41,22 @@ def render_template(text: str, context: dict[str, Any]) -> str:
         return ""
     cleaned = [line for line in lines if not EMPTY_LABEL_LINE.match(line)]
     return re.sub(r"\n{3,}", "\n\n", "\n".join(cleaned))
+
+
+def sender_context(account: dict[str, Any]) -> dict[str, Any]:
+    from_name = str(account.get("from_name") or "").strip()
+    contact_name = (
+        str(account.get("sender_contact_name") or "").strip() or from_name
+    )
+    return {
+        "from_name": from_name,
+        "contact_name": contact_name,
+        "sender_name": contact_name,
+        "account_name": from_name,
+        "sender_email": str(account.get("from_email") or "").strip(),
+        "sender_title": str(account.get("sender_title") or "").strip(),
+        "sender_wechat": str(account.get("sender_wechat") or "").strip(),
+    }
 
 
 def creator_context(creator: dict[str, Any]) -> dict[str, Any]:

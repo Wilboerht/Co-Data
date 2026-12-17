@@ -87,6 +87,8 @@ const IDENTITY_CONFIDENCE_LABELS: Record<string, string> = {
 };
 
 const PROVIDER_USER_SEARCH_IDS = new Set([
+  "dataflow",
+  "rnote",
   "everyinfra",
   "tikhub",
   "justoneapi",
@@ -98,7 +100,14 @@ function defaultProviderFor(
   platform: string,
   accountId: string,
   profileUrl: string,
+  configuredDefault?: string | null,
 ): string {
+  if (
+    configuredDefault &&
+    !["auto", "cheapest", "default"].includes(configuredDefault)
+  ) {
+    return configuredDefault;
+  }
   if (platform === "xhs" && (accountId.trim() || profileUrl.trim())) {
     return "dataflow";
   }
@@ -189,6 +198,9 @@ export function LeadSheet({
         lead.platform || "xhs",
         lead.account_id || "",
         lead.profile_url || "",
+        settings?.platforms.find(
+          (item) => item.code === (lead.platform || "xhs"),
+        )?.default_provider,
       ),
     );
     setSourceRoundId(lead.source_round_id ? String(lead.source_round_id) : "none");
@@ -215,8 +227,16 @@ export function LeadSheet({
   const identityChanged = identityValue !== identityInitial;
   const identityDraft = identityChanged
     ? /^https?:\/\//i.test(identityValue)
-      ? { accountId: "", platformHandle: "", profileUrl: identityValue }
-      : { accountId: "", platformHandle: identityValue, profileUrl: "" }
+      ? {
+          accountId: accountId.trim(),
+          platformHandle: "",
+          profileUrl: identityValue,
+        }
+      : {
+          accountId: accountId.trim(),
+          platformHandle: identityValue,
+          profileUrl: "",
+        }
     : {
         accountId: accountId.trim(),
         platformHandle: platformHandle.trim(),
@@ -318,10 +338,22 @@ export function LeadSheet({
       }),
     onSuccess: async (updated) => {
       if (updated.match_error) {
-        toast.warning(`线索资料已保存，但自动匹配失败：${updated.match_error}`);
+        toast.warning(`线索已保存，但自动匹配失败：${updated.match_error}`);
       } else {
         toast.success("线索资料已保存");
       }
+      setNickname(updated.nickname || "");
+      setPlatform(updated.platform || "xhs");
+      setAccountId(updated.account_id || "");
+      setPlatformHandle(updated.platform_handle || "");
+      setProfileUrl(updated.profile_url || "");
+      const nextIdentity = updated.platform_handle || updated.profile_url || "";
+      setIdentityText(nextIdentity);
+      setIdentityInitial(nextIdentity);
+      setSourceRoundId(
+        updated.source_round_id ? String(updated.source_round_id) : "none",
+      );
+      queryClient.setQueryData(["lead", leadId], updated);
       await refresh();
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "保存失败"),
@@ -743,7 +775,16 @@ export function LeadSheet({
                       value={platform}
                       onValueChange={(value) => {
                         setPlatform(value);
-                        setProvider(defaultProviderFor(value, accountId, profileUrl));
+                        setProvider(
+                          defaultProviderFor(
+                            value,
+                            accountId,
+                            profileUrl,
+                            settings?.platforms.find(
+                              (item) => item.code === value,
+                            )?.default_provider,
+                          ),
+                        );
                         setVerifyResult(null);
                         setMismatchResult(null);
                         setConfirmAction(null);
@@ -771,6 +812,8 @@ export function LeadSheet({
                         disabled={!editable}
                         onChange={(event) => {
                           setIdentityText(event.target.value);
+                          setAccountId("");
+                          setProfileUrl("");
                           setVerifyResult(null);
                           setMismatchResult(null);
                           setConfirmAction(null);

@@ -88,6 +88,7 @@ export function emptyAccountForm(scope: string): EmailAccountInput {
     min_interval_seconds: 60,
     sender_title: "",
     sender_wechat: "",
+    sender_contact_name: "",
     timezone: DEFAULT_TIMEZONE,
     window_start: "09:00",
     window_end: "18:00",

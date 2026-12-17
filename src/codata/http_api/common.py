@@ -109,6 +109,7 @@ from ..email_templates import (
     VARIABLE_PATTERN,
     creator_context,
     render_template,
+    sender_context,
 )
 from ..normalize import (
     as_optional_int,
@@ -543,6 +544,7 @@ def _email_account_payload(row: dict[str, Any], actor: dict[str, Any]) -> dict[s
         "template_body": row.get("template_body") or "",
         "sender_title": row.get("sender_title") or "",
         "sender_wechat": row.get("sender_wechat") or "",
+        "sender_contact_name": row.get("sender_contact_name") or "",
         "timezone": row.get("timezone") or "Asia/Shanghai",
         "window_start": row.get("window_start") or "09:00",
         "window_end": row.get("window_end") or "18:00",

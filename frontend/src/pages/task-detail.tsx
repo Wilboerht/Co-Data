@@ -509,7 +509,7 @@ export function TaskDetailPage() {
             }
           >
             <pre
-              aria-live="polite"
+              aria-label="????"
               className="max-h-[420px] overflow-auto border bg-muted/30 p-3 font-mono text-xs whitespace-pre-wrap"
             >
               {logQuery.isLoading

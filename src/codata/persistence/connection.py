@@ -17,6 +17,11 @@ class ConnectionMixin:
         self.raw_dir.mkdir(parents=True, exist_ok=True)
         self._db_path = self.root / "codata.sqlite"
         self._allow_copy_migration = _allow_copy_migration
+        db_key = str(self._db_path.resolve())
+        if _allow_copy_migration and db_key in _SCHEMA_READY and self._db_path.exists():
+            self._open_connection()
+            self._has_fts, self._fts_trigram = _SCHEMA_READY[db_key]
+            return
         startup_lock = self._acquire_startup_lock()
         try:
             self._initialize_schema()
@@ -324,6 +329,17 @@ class ConnectionMixin:
                 "CREATE INDEX IF NOT EXISTS idx_creator_emails_primary_order "
                 "ON creator_emails (platform, user_id, is_primary DESC, id)"
             )
+            account_columns = {
+                row["name"]
+                for row in self._conn.execute(
+                    "PRAGMA table_info(email_accounts)"
+                ).fetchall()
+            }
+            if "sender_contact_name" not in account_columns:
+                self._conn.execute(
+                    "ALTER TABLE email_accounts ADD COLUMN "
+                    "sender_contact_name TEXT NOT NULL DEFAULT ''"
+                )
             creator_round_columns = {
                 row["name"]
                 for row in self._conn.execute(

@@ -952,41 +952,6 @@ function AboutInfoCard({
   );
 }
 
-function SettingRow({
-  label,
-  value,
-  href,
-  mono = false,
-}: {
-  label: string;
-  value: string;
-  href?: string;
-  mono?: boolean;
-}) {
-  return (
-    <TableRow>
-      <TableCell className="text-muted-foreground">{label}</TableCell>
-      <TableCell
-        className={mono ? "truncate text-right font-mono text-xs" : "text-right"}
-        title={value}
-      >
-        {href ? (
-          <a
-            href={href}
-            target="_blank"
-            rel="noreferrer"
-            className="rounded-sm underline-offset-4 outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring/50"
-          >
-            {value}
-          </a>
-        ) : (
-          value
-        )}
-      </TableCell>
-    </TableRow>
-  );
-}
-
 function CopyRow({
   label,
   value,

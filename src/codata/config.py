@@ -32,6 +32,8 @@ def valid_public_url(value: str) -> bool:
         return False
     if not parsed.netloc:
         return False
+    if parsed.path not in ("", "/"):
+        return False
     if parsed.query or parsed.fragment:
         return False
     if parsed.username or parsed.password:
@@ -41,26 +43,13 @@ def valid_public_url(value: str) -> bool:
     host = str(parsed.hostname or "").strip().lower().rstrip(".")
     if not host or host == "localhost" or host.endswith((".local", ".internal", ".lan")):
         return False
-    if not allow_private and "." not in host:
-        return False
     if any(ch in host for ch in " \t\r\n\\"):
         return False
-    if host.replace(".", "").isdigit():
-        try:
-            address = ipaddress.IPv4Address(host)
-        except ValueError:
-            return False
-        if allow_private:
-            return True
-        return bool(address.is_global) and not (
-            address.is_private
-            or address.is_loopback
-            or address.is_link_local
-            or address.is_reserved
-        )
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
+        if not allow_private and "." not in host:
+            return False
         return True
     if allow_private:
         return True
@@ -69,6 +58,8 @@ def valid_public_url(value: str) -> bool:
         or address.is_loopback
         or address.is_link_local
         or address.is_reserved
+        or address.is_multicast
+        or address.is_unspecified
     )
 
 

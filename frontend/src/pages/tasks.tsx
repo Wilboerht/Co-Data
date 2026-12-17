@@ -56,6 +56,15 @@ export function TasksPage() {
   const [search, setSearch] = useState(params.get("search") ?? "");
   const [statusFilter, setStatusFilter] = useState(params.get("status") ?? "all");
   const querySuffix = params.toString() ? `?${params.toString()}` : "";
+  const urlSearch = params.get("search") ?? "";
+  const urlStatus = params.get("status") ?? "all";
+  const urlArchived = params.get("archived") === "1";
+
+  useEffect(() => {
+    setSearch((current) => (current === urlSearch ? current : urlSearch));
+    setStatusFilter((current) => (current === urlStatus ? current : urlStatus));
+    setShowArchived((current) => (current === urlArchived ? current : urlArchived));
+  }, [urlSearch, urlStatus, urlArchived]);
 
   useEffect(() => {
     const next = new URLSearchParams(params);
@@ -293,7 +302,7 @@ export function TasksPage() {
                             <span className="text-muted-foreground/60">·</span>
                             <span>{progress}%</span>
                           </div>
-                          {job.status === "done" ? null : <Progress value={progress} className="h-1" />}
+                          {job.status === "done" ? null : <Progress value={progress} className="h-1" aria-label={`???? ${progress}%`} />}
                         </div>
                       )}
                     </TableCell>

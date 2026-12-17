@@ -550,9 +550,13 @@ def _restore(
             key_dest.parent.mkdir(parents=True, exist_ok=True)
             key_tmp = key_dest.with_name(f".{key_dest.name}.restore-tmp-{uuid.uuid4().hex[:8]}")
             key_old = key_dest.with_name(f".{key_dest.name}.restore-old-{uuid.uuid4().hex[:8]}")
+            try:
+                key_mode = (key_dest.stat().st_mode & 0o777) if key_dest.exists() else 0o600
+            except OSError:
+                key_mode = 0o600
             shutil.copy2(key_src, key_tmp)
             try:
-                os.chmod(key_tmp, 0o600)
+                os.chmod(key_tmp, key_mode or 0o600)
             except OSError:
                 pass
             _preserve_owner(key_tmp, key_dest, key_dest.parent)

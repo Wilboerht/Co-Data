@@ -94,6 +94,7 @@ class EmailWorkerTests(unittest.TestCase):
             min_interval_seconds=1,
             created_by=1,
         )
+        self.db.mark_email_account_test(self.account_id, None)
 
     def tearDown(self) -> None:
         self.db.close()
@@ -506,15 +507,19 @@ class EmailWorkerTests(unittest.TestCase):
             ),
         )
         self.db._conn.commit()
+        self.db.update_email_account(
+            self.account_id, sender_contact_name="Jessi Zhang"
+        )
+        self.db.mark_email_account_test(self.account_id, None)
         account = self.db.get_email_account(self.account_id)
         sender = FakeSender()
         run_once(self.db, sender=sender, now=FIXED_NOW)
         self.assertEqual(
-            sender.calls[0]["subject"], f"Hi {account['label']}"
+            sender.calls[0]["subject"], f"Hi {account['from_name']}"
         )
         self.assertEqual(
             sender.calls[0]["body"].split("\n")[0],
-            f"{account['label']}|{account['from_name']}|{account['from_email']}",
+            f"{account['from_name']}|Jessi Zhang|{account['from_email']}",
         )
 
     def test_worker_lock_is_singleton(self) -> None:
@@ -737,6 +742,7 @@ class EmailWorkerTests(unittest.TestCase):
             oauth_tenant_id="00000000-0000-0000-0000-000000000001",
             oauth_client_id="00000000-0000-0000-0000-000000000002",
         )
+        self.db.mark_email_account_test(self.account_id, None)
         sender = FakeSender()
         with patch(
             "codata.email_worker.get_smtp_credential",

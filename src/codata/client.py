@@ -367,6 +367,7 @@ class RnoteClient:
         retries = max(1, int(getattr(self.provider, "retries", self.settings.retries)))
         last_error: Exception | None = None
         self.last_cost = 0
+        self.last_cost_known = False
         for attempt in range(1, retries + 1):
             self.last_attempts = attempt
             if delay:
@@ -382,7 +383,7 @@ class RnoteClient:
                     getattr(self.provider, "allowed_hosts", None) or self.settings.rnote_allowed_hosts,
                     "rnote",
                 )
-                if response.status_code in FATAL_STATUS or 400 <= response.status_code < 500:
+                if response.status_code in FATAL_STATUS:
                     message, payload, _code = _response_error_details(response)
                     raise RnoteError(
                         response.status_code,
@@ -395,6 +396,14 @@ class RnoteClient:
                     raise RnoteError(
                         response.status_code,
                         message or f"服务商暂时不可用: HTTP {response.status_code}",
+                        payload,
+                        status=response.status_code,
+                    )
+                if 400 <= response.status_code < 500:
+                    message, payload, _code = _response_error_details(response)
+                    raise RnoteError(
+                        response.status_code,
+                        message or f"服务商拒绝请求: HTTP {response.status_code}",
                         payload,
                         status=response.status_code,
                     )
@@ -434,6 +443,7 @@ class RnoteClient:
 
             self.last_cost += cost
             self.cost += cost
+            self.last_cost_known = True
             return payload
 
         raise RnoteError(None, f"重试后仍失败: {last_error}")
@@ -504,6 +514,7 @@ class JsonProviderClient:
             request_params[self.provider.auth_query] = self.provider.api_key
         last_error: Exception | None = None
         self.last_cost = 0
+        self.last_cost_known = False
         for attempt in range(1, retries + 1):
             self.last_attempts = attempt
             if delay:
@@ -519,7 +530,7 @@ class JsonProviderClient:
                     self.provider.allowed_hosts,
                     self.provider.id,
                 )
-                if response.status_code in FATAL_STATUS or 400 <= response.status_code < 500:
+                if response.status_code in FATAL_STATUS:
                     message, payload, error_code = _response_error_details(response)
                     raise ProviderError(
                         error_code or response.status_code,
@@ -537,6 +548,15 @@ class JsonProviderClient:
                         provider=self.provider.id,
                         status=response.status_code,
                         retryable=True,
+                    )
+                if 400 <= response.status_code < 500:
+                    message, payload, error_code = _response_error_details(response)
+                    raise ProviderError(
+                        error_code or response.status_code,
+                        message or f"服务商拒绝请求: HTTP {response.status_code}",
+                        payload,
+                        provider=self.provider.id,
+                        status=response.status_code,
                     )
                 response.raise_for_status()
                 payload = _parse_json(response)
@@ -596,6 +616,7 @@ class JsonProviderClient:
                     billing = payload["data"].get("billing")
                 if isinstance(billing, dict) and billing.get("charged") is False:
                     charged = False
+            self.last_cost_known = True
             if charged:
                 self.last_cost += cost
                 self.cost += cost

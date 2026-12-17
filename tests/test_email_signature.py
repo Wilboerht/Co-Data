@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from codata.email_signature import compose_email_bodies
-from codata.email_templates import render_template
+from codata.email_templates import render_template, sender_context
 
 
 class EmailSignatureTests(unittest.TestCase):
@@ -61,6 +61,34 @@ class EmailSignatureTests(unittest.TestCase):
             {"nickname": "Mia", "sender_wechat": ""},
         )
         self.assertEqual(rendered, "Hi Mia,\n\nThanks")
+
+    def test_sender_contact_name_and_legacy_variable_fallback(self) -> None:
+        context = sender_context(
+            {
+                "from_name": "NIHPLOD Brand Media Department",
+                "sender_contact_name": "Jessi Zhang",
+                "from_email": "contact@nihplod.cn",
+                "sender_title": "品牌经理",
+                "sender_wechat": "jessi3587",
+                "label": "内部备注",
+            }
+        )
+        self.assertEqual(context["from_name"], "NIHPLOD Brand Media Department")
+        self.assertEqual(context["contact_name"], "Jessi Zhang")
+        self.assertEqual(context["sender_name"], "Jessi Zhang")
+        self.assertEqual(context["account_name"], "NIHPLOD Brand Media Department")
+        self.assertEqual(
+            render_template("{{sender_title}} {{sender_name}}", context),
+            "品牌经理 Jessi Zhang",
+        )
+        fallback = sender_context(
+            {
+                "from_name": "NIHPLOD Brand Media Department",
+                "sender_contact_name": "",
+            }
+        )
+        self.assertEqual(fallback["contact_name"], "NIHPLOD Brand Media Department")
+        self.assertEqual(fallback["sender_name"], "NIHPLOD Brand Media Department")
 
     def test_disabled_signature_keeps_text_only(self) -> None:
         text, html_body = compose_email_bodies(

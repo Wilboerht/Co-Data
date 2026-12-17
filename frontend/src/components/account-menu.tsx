@@ -104,7 +104,7 @@ export function AccountMenu() {
         </DropdownMenuContent>
       </DropdownMenu>
 
-      <Dialog open={passwordOpen} onOpenChange={(open) => { setPasswordOpen(open); if (!open) { setError(""); setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); } }}>
+      <Dialog open={passwordOpen} onOpenChange={(open) => { if (!open) { setError(""); setCurrentPassword(""); setNewPassword(""); setConfirmPassword(""); } setPasswordOpen(open); }}>
         <DialogContent>
           <form onSubmit={submitPassword}>
             <DialogHeader>
@@ -143,10 +143,23 @@ export function AccountMenu() {
                   onChange={(event) => setConfirmPassword(event.target.value)}
                 />
               </div>
-              {error ? <p className="text-sm text-destructive">{error}</p> : null}
+              {error ? <p role="alert" className="text-sm text-destructive">{error}</p> : null}
             </div>
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setPasswordOpen(false)} disabled={submitting}>取消</Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  setError("");
+                  setCurrentPassword("");
+                  setNewPassword("");
+                  setConfirmPassword("");
+                  setPasswordOpen(false);
+                }}
+                disabled={submitting}
+              >
+                取消
+              </Button>
               <Button
                 type="submit"
                 disabled={

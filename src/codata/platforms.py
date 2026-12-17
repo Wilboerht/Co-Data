@@ -191,6 +191,17 @@ class Registry:
             raise PlatformConfigError(f"服务商未配置完整: {option.provider.label}")
         return option
 
+    def default_provider(
+        self, platform_code: str, require_ready: bool = True
+    ) -> PlatformProviderRuntime | None:
+        platform = self.platform(platform_code)
+        configured = str(platform.default_provider or "cheapest").strip().lower()
+        if configured not in {"auto", "cheapest", "default"}:
+            option = platform.providers.get(configured)
+            if option and option.enabled and (not require_ready or option.ready):
+                return option
+        return self.cheapest(platform_code, require_ready=require_ready)
+
     def public_platforms(self) -> list[dict[str, Any]]:
         payload: list[dict[str, Any]] = []
         for platform in self.platforms.values():
@@ -230,7 +241,7 @@ class Registry:
                         "share_link_cost_cny": str(share_link.cny(self.usd_cny, self.token_cny)),
                     }
                 )
-            default = self.cheapest(platform.code)
+            default = self.default_provider(platform.code)
             payload.append(
                 {
                     "code": platform.code,

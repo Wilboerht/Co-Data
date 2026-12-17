@@ -130,7 +130,12 @@ def extract_hashtags(*texts: Any, limit: int = 8) -> list[str]:
 
 
 def note_hashtags(note: dict[str, Any]) -> list[str]:
-    tags = extract_hashtags(note.get("title"), note.get("desc"), note.get("content"))
+    tags = extract_hashtags(
+        note.get("title"),
+        note.get("desc"),
+        note.get("content"),
+        note.get("text"),
+    )
     for tag in note.get("hash_tag") or note.get("tags") or []:
         if isinstance(tag, dict):
             name = first_str(tag.get("name"), tag.get("title"))
@@ -191,7 +196,7 @@ def normalize_search_item(item: Any) -> tuple[dict[str, Any], dict[str, Any] | N
     if not title and desc:
         title = desc.splitlines()[0][:80]
 
-    published_at = as_int(
+    raw_published = (
         raw_note.get("timestamp")
         or raw_note.get("time")
         or raw_note.get("publish_time")
@@ -199,6 +204,19 @@ def normalize_search_item(item: Any) -> tuple[dict[str, Any], dict[str, Any] | N
         or raw_note.get("create_time")
         or raw_note.get("createTime")
     )
+    if isinstance(raw_published, str) and not raw_published.strip().isdigit():
+        try:
+            from datetime import datetime as _datetime
+
+            published_at = int(
+                _datetime.fromisoformat(
+                    raw_published.strip().replace("Z", "+00:00")
+                ).timestamp()
+            )
+        except (TypeError, ValueError):
+            published_at = as_int(raw_published)
+    else:
+        published_at = as_int(raw_published)
     if published_at > 10_000_000_000:
         published_at //= 1000
 
@@ -376,6 +394,18 @@ def normalize_rnote_user(payload: Any, user_id: str = "") -> dict[str, Any]:
         if isinstance(value, str) and value.strip():
             avatar = value.strip()
             break
+        if isinstance(value, list):
+            for item in value:
+                if isinstance(item, str) and item.strip():
+                    avatar = item.strip()
+                    break
+                if isinstance(item, dict):
+                    nested = item.get("url") or item.get("url_default")
+                    if isinstance(nested, str) and nested.strip():
+                        avatar = nested.strip()
+                        break
+            if avatar:
+                break
     return {
         "platform": "xhs",
         "user_id": resolved_id,

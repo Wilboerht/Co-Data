@@ -454,6 +454,7 @@ export interface EmailAccount {
   template_body: string;
   sender_title: string;
   sender_wechat: string;
+  sender_contact_name: string;
   timezone: string;
   window_start: string;
   window_end: string;
@@ -493,6 +494,7 @@ export interface EmailAccountInput {
   template_body?: string;
   sender_title?: string;
   sender_wechat?: string;
+  sender_contact_name?: string;
   timezone?: string;
   window_start?: string;
   window_end?: string;

@@ -1578,6 +1578,8 @@ class ApiTests(unittest.TestCase):
             )
             self.assertEqual(created.status_code, 200, created.text)
             account_id = created.json()["id"]
+            with Database(self.settings.output_dir) as db:
+                db.mark_email_account_test(account_id, None)
             payload = {
                 "account_id": account_id,
                 "to_email": "Friend@Example.com",
@@ -1992,10 +1994,17 @@ class ApiTests(unittest.TestCase):
         try:
             created = self.client.post(
                 "/api/email/accounts",
-                json={"from_email": "sender@example.com", "password": "secret"},
+                json={
+                    "from_email": "sender@example.com",
+                    "from_name": "NIHPLOD Brand Media Department",
+                    "sender_contact_name": "Jessi Zhang",
+                    "password": "secret",
+                },
             )
             self.assertEqual(created.status_code, 200, created.text)
             account = created.json()
+            self.assertEqual(account["from_name"], "NIHPLOD Brand Media Department")
+            self.assertEqual(account["sender_contact_name"], "Jessi Zhang")
             self.assertEqual(account["host"], "smtp.qiye.aliyun.com")
             self.assertEqual(account["port"], 465)
             self.assertEqual(account["security"], "ssl")
@@ -2004,6 +2013,60 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(account["daily_limit"], 0)
             self.assertTrue(account["auto_mark_contacted"])
             self.assertTrue(account["has_password"])
+        finally:
+            if old_key is None:
+                os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
+            else:
+                os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
+            key_tmp.cleanup()
+
+    def test_email_account_unchanged_connection_preserves_test_state(self) -> None:
+        import tempfile as _tempfile
+
+        key_tmp = _tempfile.TemporaryDirectory()
+        old_key = os.environ.get("CODATA_EMAIL_KEY_FILE")
+        os.environ["CODATA_EMAIL_KEY_FILE"] = str(Path(key_tmp.name) / "email.key")
+        try:
+            created = self.client.post(
+                "/api/email/accounts",
+                json={
+                    "from_email": "sender@example.com",
+                    "from_name": "Department",
+                    "sender_contact_name": "Jessi",
+                    "password": "secret",
+                },
+            )
+            self.assertEqual(created.status_code, 200, created.text)
+            account = created.json()
+            account_id = int(account["id"])
+            with Database(self.settings.output_dir) as db:
+                db.mark_email_account_test(account_id, None)
+            tested = self.client.get("/api/email/accounts").json()["items"][0]
+            self.assertTrue(tested["last_test_at"])
+            patched = self.client.patch(
+                f"/api/email/accounts/{account_id}",
+                json={
+                    "label": "new note",
+                    "from_email": account["from_email"],
+                    "host": account["host"],
+                    "port": account["port"],
+                    "security": account["security"],
+                    "username": account["username"],
+                    "auth_method": account["auth_method"],
+                    "oauth_tenant_id": "",
+                    "oauth_client_id": "",
+                },
+            )
+            self.assertEqual(patched.status_code, 200, patched.text)
+            self.assertEqual(patched.json()["label"], "new note")
+            self.assertTrue(patched.json()["last_test_at"])
+            self.assertFalse(patched.json()["last_test_error"])
+            changed = self.client.patch(
+                f"/api/email/accounts/{account_id}",
+                json={"host": "smtp.example.com"},
+            )
+            self.assertEqual(changed.status_code, 200, changed.text)
+            self.assertIsNone(changed.json()["last_test_at"])
         finally:
             if old_key is None:
                 os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
@@ -2353,6 +2416,11 @@ class ApiTests(unittest.TestCase):
                 json={"public_url": "http://127.0.0.1:8900"},
             )
             self.assertEqual(invalid.status_code, 400)
+            invalid_path = self.client.put(
+                "/api/settings/email-public-url",
+                json={"public_url": "https://mail.example.com/prefix"},
+            )
+            self.assertEqual(invalid_path.status_code, 400)
 
             waiting = self.client.get("/api/email/worker-status")
             self.assertEqual(waiting.status_code, 200, waiting.text)

@@ -50,6 +50,16 @@ class MaintenanceMixin:
                 "AND l.converted_user_id = creators.user_id) "
                 "AND NOT EXISTS (SELECT 1 FROM cooperation_cases cc "
                 "WHERE cc.platform = creators.platform AND cc.user_id = creators.user_id) "
+                "AND NOT EXISTS (SELECT 1 FROM creator_emails ce "
+                "WHERE ce.platform = creators.platform AND ce.user_id = creators.user_id) "
+                "AND NOT EXISTS (SELECT 1 FROM email_recipients er "
+                "WHERE er.creator_platform = creators.platform AND er.creator_user_id = creators.user_id) "
+                "AND NOT EXISTS (SELECT 1 FROM email_creator_state es "
+                "WHERE es.platform = creators.platform AND es.user_id = creators.user_id) "
+                "AND NOT EXISTS (SELECT 1 FROM email_campaign_skips sk "
+                "WHERE sk.creator_platform = creators.platform AND sk.creator_user_id = creators.user_id) "
+                "AND NOT EXISTS (SELECT 1 FROM backfill_attempts ba "
+                "WHERE ba.platform = creators.platform AND ba.user_id = creators.user_id) "
                 "AND (creators.fetched_at IS NULL OR ? = 0)",
                 (1 if keep_enriched else 0,),
             )

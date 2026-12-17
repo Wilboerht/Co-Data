@@ -222,7 +222,7 @@ def _legacy_costs(settings: Any) -> tuple[int, int]:
 
     def search_cost(platform: str) -> int | None:
         try:
-            option = registry.cheapest(platform)
+            option = registry.resolve(platform, "dataflow")
         except Exception:
             return None
         if option is None:

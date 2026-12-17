@@ -26,11 +26,26 @@ from ..common import (
     normalize_email_address,
     render_template,
     require_email_sender,
+    sender_context,
     settings,
 )
+from ...auth import LoginRateLimiter
 from ...email_sender import send_plain_email
 
 router = APIRouter()
+_template_test_limiter = LoginRateLimiter(max_attempts=5, window_seconds=600)
+
+
+def _enforce_template_test_limit(actor_id: int) -> None:
+    key = f"email-template-test:{actor_id}"
+    if _template_test_limiter.blocked(key):
+        retry = _template_test_limiter.retry_after(key)
+        raise HTTPException(
+            429,
+            "模板测试发送过于频繁，请稍后再试",
+            headers={"Retry-After": str(retry or 1)},
+        )
+    _template_test_limiter.fail(key)
 
 
 def _template_preview_context(account: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -40,32 +55,16 @@ def _template_preview_context(account: dict[str, Any] | None = None) -> dict[str
         "user_id": "example-user",
         "fans": "12,345",
         "profile_url": "https://www.xiaohongshu.com/user/profile/example",
-        "account_name": "NIHPLOD 中国",
+        "from_name": "NIHPLOD Brand Media Department",
+        "contact_name": "Jessi Zhang",
         "sender_name": "Jessi Zhang",
+        "account_name": "NIHPLOD Brand Media Department",
         "sender_email": "pr@nihplod.cn",
         "sender_title": "品牌经理",
         "sender_wechat": "jessi3587",
     }
     if account:
-        context.update(
-            {
-                "account_name": str(
-                    account.get("label")
-                    or account.get("from_name")
-                    or account.get("from_email")
-                    or ""
-                ),
-                "sender_name": str(
-                    account.get("from_name")
-                    or account.get("label")
-                    or account.get("from_email")
-                    or ""
-                ),
-                "sender_email": str(account.get("from_email") or ""),
-                "sender_title": str(account.get("sender_title") or ""),
-                "sender_wechat": str(account.get("sender_wechat") or ""),
-            }
-        )
+        context.update(sender_context(account))
     return context
 
 
@@ -208,12 +207,16 @@ def test_send_email_template(
     actor: dict[str, Any] = Depends(require_email_sender),
     db: Database = Depends(get_db),
 ) -> dict[str, Any]:
-    _enforce_action_limit(f"email-template-test:{actor['id']}")
+    _enforce_template_test_limit(int(actor["id"]))
     account = _email_account_for_actor(db, payload.account_id, actor)
     if not account:
         raise HTTPException(404, "发件账号不存在")
     if not bool(account.get("enabled")):
         raise HTTPException(400, "发件账号已停用")
+    if not account.get("last_test_at") or str(
+        account.get("last_test_error") or ""
+    ).strip() or str(account.get("auth_error") or "").strip():
+        raise HTTPException(400, "请先完成发件账号连接测试，再发送模板测试")
     subject = str(payload.subject or "").strip()
     body = str(payload.body or "")
     if not subject or not body.strip():
@@ -223,6 +226,13 @@ def test_send_email_template(
         target = normalize_email_address(payload.to_email)
     except ValueError as exc:
         raise HTTPException(400, "测试收件邮箱格式不正确") from exc
+    account_email = normalize_email_address(str(account.get("from_email") or ""))
+    if actor.get("role") != "admin" and target != account_email:
+        if target.rsplit("@", 1)[-1] != account_email.rsplit("@", 1)[-1]:
+            raise HTTPException(
+                403,
+                "普通成员仅可发送测试到发件邮箱本人或同域邮箱",
+            )
     if db.email_is_suppressed(target):
         raise HTTPException(400, "测试收件邮箱在退订名单中，已拒绝发送")
     context = _template_preview_context(account)
@@ -265,7 +275,3 @@ def test_send_email_template(
         details={"ok": True, "to": target, "message_id": message_id},
     )
     return {"ok": True, "sent_test": True, "to": target, "message_id": message_id}
-    return {
-        "subject": render_template(subject, context),
-        "body": render_template(body, context),
-    }

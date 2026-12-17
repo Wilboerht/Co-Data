@@ -278,6 +278,19 @@ def resume_email_campaign_route(
             400,
             "自动发件尚未就绪：请管理员在「自动发件」页面配置对外访问地址后再恢复活动",
         )
+    campaign_row = db._conn.execute(
+        "SELECT account_id FROM email_campaigns WHERE id = ?", (int(campaign_id),)
+    ).fetchone()
+    if campaign_row:
+        account_row = db.get_email_account(int(campaign_row["account_id"]))
+        if account_row and (
+            not account_row.get("last_test_at")
+            or str(account_row.get("last_test_error") or "").strip()
+        ):
+            raise HTTPException(
+                400,
+                "发件账号连接配置已变更或尚未通过测试，请先发送测试成功后恢复",
+            )
     try:
         changed = db.resume_email_campaign(campaign_id)
     except ValueError as exc:

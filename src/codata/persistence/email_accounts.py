@@ -31,6 +31,7 @@ class EmailAccountsMixin:
         template_body: str = "",
         sender_title: str = "",
         sender_wechat: str = "",
+        sender_contact_name: str = "",
         timezone: str = "Asia/Shanghai",
         window_start: str = "09:00",
         window_end: str = "18:00",
@@ -79,10 +80,10 @@ class EmailAccountsMixin:
                  key_fingerprint, auth_method, oauth_tenant_id, oauth_client_id,
                  daily_limit, min_interval_seconds,
                  template_subject, template_body, sender_title, sender_wechat,
-                 timezone, window_start, window_end, weekdays, jitter_seconds,
+                 sender_contact_name, timezone, window_start, window_end, weekdays, jitter_seconds,
                  auto_mark_contacted, enabled, created_by, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                        ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+                        ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
                 """,
                 (
                     scope,
@@ -106,6 +107,7 @@ class EmailAccountsMixin:
                     str(template_body or ""),
                     str(sender_title or "").strip()[:80],
                     str(sender_wechat or "").strip()[:80],
+                    str(sender_contact_name or "").strip()[:80],
                     str(timezone or "Asia/Shanghai")[:64],
                     str(window_start or "09:00"),
                     str(window_end or "18:00"),
@@ -171,6 +173,7 @@ class EmailAccountsMixin:
             "template_body",
             "sender_title",
             "sender_wechat",
+            "sender_contact_name",
             "timezone",
             "window_start",
             "window_end",
@@ -233,6 +236,10 @@ class EmailAccountsMixin:
             updates["sender_title"] = str(updates["sender_title"] or "").strip()[:80]
         if "sender_wechat" in updates:
             updates["sender_wechat"] = str(updates["sender_wechat"] or "").strip()[:80]
+        if "sender_contact_name" in updates:
+            updates["sender_contact_name"] = str(
+                updates["sender_contact_name"] or ""
+            ).strip()[:80]
         if "timezone" in updates:
             updates["timezone"] = str(
                 updates["timezone"] or "Asia/Shanghai"
@@ -260,7 +267,29 @@ class EmailAccountsMixin:
             "oauth_tenant_id",
             "oauth_client_id",
         }
-        if connection_fields.intersection(updates):
+        existing = self._conn.execute(
+            "SELECT * FROM email_accounts WHERE id = ?", (int(account_id),)
+        ).fetchone()
+        if not existing:
+            raise ValueError("发件账号不存在")
+        connection_changed = False
+        for key in list(updates):
+            if key not in connection_fields:
+                continue
+            if key == "password_encrypted":
+                connection_changed = True
+                continue
+            old_value = existing[key]
+            new_value = updates[key]
+            if key == "port":
+                same = int(old_value or 0) == int(new_value)
+            else:
+                same = str(old_value or "") == str(new_value or "")
+            if same:
+                updates.pop(key)
+            else:
+                connection_changed = True
+        if connection_changed:
             updates.update(
                 last_test_at=None,
                 last_test_error="",

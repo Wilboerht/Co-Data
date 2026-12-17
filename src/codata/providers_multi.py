@@ -509,9 +509,9 @@ class JustOneAPIProvider(JsonProvider):
         self, keyword: str, page: int = 1, state: dict[str, str] | None = None
     ) -> SearchResponse:
         if self.platform == "douyin":
-            path = "/api/douyin/search-user/v2"
+            path = self.user_search_path or "/api/douyin/search-user/v2"
         elif self.platform == "xhs":
-            path = "/api/xiaohongshu/search-user/v2"
+            path = self.user_search_path or "/api/xiaohongshu/search-user/v2"
         else:
             raise ValueError("该平台不支持用户搜索")
         payload = self.client.request(
@@ -531,7 +531,7 @@ class JustOneAPIProvider(JsonProvider):
         params = (
             {"secUid": user_id}
             if self.platform == "douyin"
-            else {"userId": profile_url or user_id}
+            else {"userId": user_id or profile_url}
         )
         return self.client.request(
             "GET", self.user_path, params=params, cost=self.user_cost_tokens

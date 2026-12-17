@@ -1044,7 +1044,6 @@ function CreatorDetailForm({
                   setStatus(value);
                   if (mutation.isError) mutation.reset();
                 }}
-                disabled={mutation.isPending}
               >
                 <SelectTrigger id="creator-status" className="w-full">
                   <SelectValue />
@@ -1061,7 +1060,6 @@ function CreatorDetailForm({
               <Input
                 id="creator-direction"
                 value={direction}
-                disabled={mutation.isPending}
                 onChange={(event) => {
                   setDirection(event.target.value);
                   if (mutation.isError) mutation.reset();
@@ -1074,7 +1072,6 @@ function CreatorDetailForm({
               <Input
                 id="creator-tags"
                 value={tags}
-                disabled={mutation.isPending}
                 onChange={(event) => {
                   setTags(event.target.value);
                   if (mutation.isError) mutation.reset();
@@ -1088,7 +1085,6 @@ function CreatorDetailForm({
               <Textarea
                 id="creator-remark"
                 value={remark}
-                disabled={mutation.isPending}
                 onChange={(event) => {
                   setRemark(event.target.value);
                   if (mutation.isError) mutation.reset();

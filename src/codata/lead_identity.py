@@ -233,8 +233,27 @@ def _provider_for(
     registry = load_registry(settings)
     if provider_code in {"auto", "cheapest", "default"}:
         if capability and hasattr(registry, "options"):
+            def _capability_price(option: Any) -> float:
+                endpoint = getattr(
+                    option,
+                    "user" if capability == "supports_user_search" else "search",
+                    None,
+                )
+                price = getattr(endpoint, "price", None)
+                if price is None:
+                    return float("inf")
+                return float(price.tokens(registry.usd_cny, registry.token_cny))
+
+            option_list = list(registry.options(platform))
+            sorted_options = [
+                option
+                for _, option in sorted(
+                    enumerate(option_list),
+                    key=lambda pair: (_capability_price(pair[1]), pair[0]),
+                )
+            ]
             unknown_option = None
-            for option in registry.options(platform):
+            for option in sorted_options:
                 if not option.ready or not getattr(option, "auto_eligible", True):
                     continue
                 candidate = build_provider(settings, option, platform)
@@ -248,7 +267,7 @@ def _provider_for(
                     unknown_option = option
                 candidate.close()
             if unknown_option is None:
-                raise ValueError("所有支持该操作的服务商余额不足，请充值或切换服务商")
+                raise ValueError("没有支持该操作的可用服务商，请检查配置后重试")
             option = unknown_option
         else:
             option = registry.cheapest_user(platform)
@@ -376,11 +395,7 @@ def resolve_lead_identity(
 
     capability = None
     if not candidate and short_link:
-        capability = (
-            "supports_share_text_profile"
-            if platform == "xhs"
-            else "supports_share_link"
-        )
+        capability = "supports_share_link"
     elif candidate and not requested_user_id and not requested_numeric_id:
         capability = "supports_user_search"
     elif requested_numeric_id:
@@ -394,6 +409,18 @@ def resolve_lead_identity(
             provider = _provider_for(
                 db, settings, platform, provider_code, capability=None
             )
+        elif capability == "supports_share_link" and platform == "xhs":
+            try:
+                provider = _provider_for(
+                    db,
+                    settings,
+                    platform,
+                    provider_code,
+                    capability="supports_share_text_profile",
+                )
+            except ValueError:
+                result.update(status="not_found", note=str(exc)[:500])
+                return result
         elif capability == "supports_share_link" and platform == "douyin":
             provider = None
             if provider_code not in {"auto", "cheapest", "default"}:

@@ -95,7 +95,6 @@ export function EmailTemplatesPanel({
     onSuccess: async () => {
       toast.success("模板已删除");
       await queryClient.invalidateQueries({ queryKey: ["email-templates"] });
-      await queryClient.invalidateQueries({ queryKey: ["email-template"] });
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "删除模板失败"),
@@ -105,7 +104,6 @@ export function EmailTemplatesPanel({
     onSuccess: async () => {
       toast.success("已设为默认模板");
       await queryClient.invalidateQueries({ queryKey: ["email-templates"] });
-      await queryClient.invalidateQueries({ queryKey: ["email-template"] });
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "设置默认失败"),
@@ -340,7 +338,6 @@ function TemplateEditor({
     onSuccess: async () => {
       toast.success(initial ? "模板已保存" : "模板已创建");
       await queryClient.invalidateQueries({ queryKey: ["email-templates"] });
-      await queryClient.invalidateQueries({ queryKey: ["email-template"] });
       onSaved();
     },
     onError: (error) =>
@@ -358,7 +355,11 @@ function TemplateEditor({
     queryFn: api.getEmailAccounts,
   });
   const enabledAccounts = (accountsQuery.data?.items ?? []).filter(
-    (account) => account.enabled,
+    (account) =>
+      account.enabled &&
+      Boolean(account.last_test_at) &&
+      !account.last_test_error &&
+      !account.auth_error,
   );
   const [testAccountId, setTestAccountId] = useState("");
   const [testRecipient, setTestRecipient] = useState("");
@@ -454,9 +455,10 @@ function TemplateEditor({
                     {"{{fans}}"}、{"{{profile_url}}"}
                   </div>
                   <div>
-                    {"{{sender_name}}"}（发件人显示名称）、{"{{sender_email}}"}、
-                    {"{{sender_title}}"}（职位）、{"{{sender_wechat}}"}（微信）、
-                    {"{{account_name}}"}（内部备注名，未填则同发件人名称）
+                    {"{{from_name}}"}（发件人显示名称）、{"{{contact_name}}"} /
+                    {"{{sender_name}}"}（联系人姓名，未填时回退发件人显示名称）、
+                    {"{{sender_email}}"}、{"{{sender_title}}"}（职位）、
+                    {"{{sender_wechat}}"}（微信）、{"{{account_name}}"}（兼容变量，等同发件人显示名称）
                   </div>
                   <div>用空行分段。</div>
                 </TooltipContent>
@@ -528,7 +530,7 @@ function TemplateEditor({
                 </Select>
                 {accountsQuery.isLoading ? null : enabledAccounts.length === 0 ? (
                   <p className="text-xs text-muted-foreground">
-                    请先在「发件账号」中添加并启用发件账号。
+                    请先在「发件账号」中添加并启用账号，且连接测试成功后再发送模板测试。
                   </p>
                 ) : null}
               </div>

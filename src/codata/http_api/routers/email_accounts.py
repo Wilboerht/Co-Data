@@ -93,6 +93,7 @@ def create_email_account(
             min_interval_seconds=payload.min_interval_seconds,
             sender_title=payload.sender_title,
             sender_wechat=payload.sender_wechat,
+            sender_contact_name=payload.sender_contact_name,
             **policy,
             created_by=int(actor["id"]),
         )
@@ -144,6 +145,7 @@ def update_email_account(
         "min_interval_seconds",
         "sender_title",
         "sender_wechat",
+        "sender_contact_name",
         "enabled",
     ):
         value = getattr(payload, name)

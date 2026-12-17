@@ -418,6 +418,7 @@ CREATE TABLE IF NOT EXISTS email_accounts (
     template_body TEXT NOT NULL DEFAULT '',
     sender_title TEXT NOT NULL DEFAULT '',
     sender_wechat TEXT NOT NULL DEFAULT '',
+    sender_contact_name TEXT NOT NULL DEFAULT '',
     timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
     window_start TEXT NOT NULL DEFAULT '09:00',
     window_end TEXT NOT NULL DEFAULT '18:00',

@@ -192,6 +192,9 @@ describe("EmailPage", () => {
   });
 
   it("sends a template test email to an editable recipient", async () => {
+    vi.mocked(api.getEmailAccounts).mockResolvedValue({
+      items: [{ ...account, last_test_at: "2026-01-01T00:00:00Z" }],
+    });
     const user = userEvent.setup();
     renderPage();
     await user.click(await screen.findByRole("tab", { name: "邮件模板" }));
@@ -272,12 +275,16 @@ describe("EmailPage", () => {
     expect(screen.queryByLabelText("SMTP 主机")).not.toBeInTheDocument();
     await user.type(screen.getByLabelText("发件邮箱"), "sender@example.com");
     await user.type(screen.getByLabelText("客户端专用密码 / 授权码"), "secret");
+    await user.type(screen.getByLabelText("发件人显示名称（选填）"), "NIHPLOD Brand Media Department");
+    await user.type(screen.getByLabelText("联系人姓名（正文/落款）"), "Jessi Zhang");
     await user.click(screen.getByRole("button", { name: "保存并测试" }));
 
     await vi.waitFor(() => {
       expect(api.createEmailAccount).toHaveBeenCalledWith(
         expect.objectContaining({
           from_email: "sender@example.com",
+          from_name: "NIHPLOD Brand Media Department",
+          sender_contact_name: "Jessi Zhang",
           host: "smtp.qiye.aliyun.com",
           port: 465,
           security: "ssl",
