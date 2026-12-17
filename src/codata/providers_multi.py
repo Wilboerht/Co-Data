@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Any
 from urllib.parse import unquote, urlsplit
 
-from .client import JsonProviderClient
+from .client import JsonProviderClient, ProviderError
 from .config import Settings
 from .normalize_platform import (
     normalize_search_item_platform,

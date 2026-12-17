@@ -16,7 +16,6 @@ from ..common import (
     _can_manage_template,
     _client_ip,
     _email_account_for_actor,
-    _enforce_action_limit,
     _template_for_actor,
     _template_record_payload,
     _validate_email_template,

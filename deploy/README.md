@@ -90,7 +90,7 @@ CODATA_PROVIDER_TRUST_ENV=false
 
 `CODATA_ALLOWED_HOSTS` 和 `CODATA_ALLOWED_ORIGINS` 必须和实际域名完全一致，否则 Host/Origin 校验会返回 400/403。`DATAFLOW_ALLOWED_HOSTS` / `RNOTE_ALLOWED_HOSTS` 是出站服务商域名白名单，不要把文档域名当成 API host。
 
-`CODATA_ROOT` 和 `CODATA_ENV_FILE` 不是 `.env` 项：它们在进程启动时读取，必须在 `codata.service` 的 `Environment=` 中设置（示例 unit 已经包含）。`CODATA_ROOT` 写进 `.env` 不会生效。
+`CODATA_ROOT` 不是 `.env` 项，必须在 `codata.service` 的 `Environment=` 中设置（示例 unit 已经包含），写进 `.env` 不会生效。`CODATA_ENV_FILE` 可以在启动环境或 `.env` 中设置；生产环境建议由 systemd `Environment=` 指向 `data/runtime.env`。
 
 自动发件需要独立的 SMTP 密码加密密钥（密钥文件放在 `/etc/codata/`，但 `codata-admin backup` 会自动把它复制进备份目录；备份目录同时包含数据库、`.env` 和密钥，请把它当作敏感数据整体加密保管和限制访问）：
 
@@ -118,13 +118,12 @@ cd C:\Users\hongk\Desktop\Co-data
 uv run codata-admin backup --out D:\codata-migrate
 ```
 
-备份包含 `codata.sqlite`、`.env`、`runtime.env`（如果存在）、`cooperation_attachments/`、`email_assets/` 和 `raw/`。`email.key` 不在备份里：如果旧实例配置过 SMTP 账号，必须找到原来的密钥文件（Windows 默认在 `%APPDATA%\codata\email.key`）一并迁移；如果没有任何 SMTP 账号，可以跳过并在新服务器上按第 3 节初始化新密钥。配置过 SMTP 账号但丢失密钥时，数据库里的 SMTP 密码无法解密，只能删除账号重新添加。
+备份包含 `codata.sqlite`、`.env`、`runtime.env`（如果存在）、`cooperation_attachments/`、`email_assets/`、`raw/` 和邮件加密密钥 `email.key`（如果存在）。备份目录包含完整凭据与密钥，请按敏感数据整体保护。如果旧实例配置过 SMTP 账号但备份与数据库中都没有可用密钥，则数据库里的 SMTP 密码无法解密，只能重新添加账号。
 
 在 Windows 上上传：
 
 ```powershell
 scp -r "D:\codata-migrate\codata-YYYYMMDD-HHMMSS-xxxxxx" root@SERVER_IP:/tmp/
-# 如果有 email.key 也一并上传：scp "实际路径\email.key" root@SERVER_IP:/tmp/email.key
 ```
 
 在服务器上收紧权限并校验：
@@ -134,13 +133,11 @@ chmod -R go-rwx /tmp/codata-YYYYMMDD-HHMMSS-xxxxxx
 /opt/codata/.venv/bin/codata-admin backup-verify --path /tmp/codata-YYYYMMDD-HHMMSS-xxxxxx
 ```
 
-`backup-verify` 输出必须包含 `"ok": true`。恢复前先准备邮件密钥：
+`backup-verify` 输出必须包含 `"ok": true`。恢复前先准备目录；如果备份里带有 `email.key`，`restore` 会自动恢复到 `/etc/codata/email.key` 并保留已有权限：
 
 ```bash
-# 迁移了旧 email.key 时（/tmp/email.key 替换为实际路径）
-sudo install -d -m 750 -o codata -g codata /etc/codata
-sudo install -m 640 -o root -g codata /tmp/email.key /etc/codata/email.key
-# 没有旧密钥且需要自动发件时，恢复后按第 3 节执行 email-key --init
+sudo install -d -m 750 -o root -g codata /etc/codata
+# 如果部署目录权限不允许服务用户自动创建密钥，恢复后可再按第 3 节执行 email-key --init
 ```
 
 恢复（服务尚未启动时无需 stop）：
@@ -156,7 +153,7 @@ sudo chown codata:codata /opt/codata/.env
 sudo chmod 600 /opt/codata/.env
 ```
 
-`restore` 会恢复数据库、`.env`、`runtime.env`、合作附件和邮件签名资源，也会覆盖 `.env`，所以域名相关配置要在恢复之后再按第 3 节修改。如果恢复时提示“备份的邮件加密密钥指纹与当前密钥不一致”，先解决密钥再启动服务。
+`restore` 会恢复数据库、`.env`、`runtime.env`、合作附件、邮件签名资源、`raw/` 和 `email.key`，也会覆盖 `.env` 与 `runtime.env`。域名相关配置在恢复后按第 3 节修改；如果 `runtime.env` 中存在旧的 `CODATA_PUBLIC_URL` / 令牌值，它会覆盖 `.env` 中的同名配置，请同步检查或通过管理后台更新。
 
 Windows 写出的 `.env` 是 CRLF 换行，而 systemd 的 `EnvironmentFile` 不会去掉 `\r`，会导致 token 带尾部回车、所有 API 调用失败。恢复后先转换：
 
@@ -170,7 +167,7 @@ sudo chmod 600 /opt/codata/.env
 然后按第 3 节修改 `CODATA_ALLOWED_HOSTS`、`CODATA_ALLOWED_ORIGINS`、`CODATA_PUBLIC_URL`、`CODATA_COOKIE_SECURE` 等域名项。已有用户账号，跳过第 4 节，继续第 5 节启动服务。最后清理临时文件：
 
 ```bash
-sudo rm -rf /tmp/codata-* /tmp/email.key
+sudo rm -rf /tmp/codata-YYYYMMDD-HHMMSS-xxxxxx
 ```
 
 ## 4. 创建管理员
@@ -273,7 +270,7 @@ sudo crontab -u codata -e
 
 ```cron
 0 3 * * * cd /opt/codata && CODATA_ROOT=/opt/codata CODATA_ENV_FILE=/opt/codata/data/runtime.env CODATA_EMAIL_KEY_FILE=/etc/codata/email.key .venv/bin/codata-admin backup --out /var/backups/codata >> data/logs/backup.log 2>&1
-0 4 * * 0 find /var/backups/codata -maxdepth 1 -mtime +30 -exec rm -rf {} +
+0 4 * * 0 find /var/backups/codata -maxdepth 1 -mtime +90 -exec rm -rf {} +
 ```
 
 cron 环境中必须显式设置 `CODATA_ENV_FILE`，否则 `data/runtime.env` 不会进入备份。配置后以 `codata` 用户手动执行一次相同命令确认备份成功；备份已自动包含 `email.key`，备份目录需限制访问权限并建议异地保管。`/var/backups/codata` 不在应用内置清理任务范围内，请保留上面的 cron 清理规则或定期人工清理。
@@ -307,7 +304,7 @@ sudo -u codata env CODATA_ROOT=/opt/codata \
   /opt/codata/.venv/bin/codata-admin backup --out /var/backups/codata
 
 # 2. 更新代码并重建
-git pull
+sudo git -c safe.directory=/opt/codata pull
 sudo /opt/codata/.local/bin/uv sync --frozen
 sudo npm --prefix /opt/codata/frontend ci
 sudo npm --prefix /opt/codata/frontend run build

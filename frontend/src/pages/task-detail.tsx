@@ -509,7 +509,8 @@ export function TaskDetailPage() {
             }
           >
             <pre
-              aria-label="????"
+              aria-live="polite"
+              aria-label="采集日志"
               className="max-h-[420px] overflow-auto border bg-muted/30 p-3 font-mono text-xs whitespace-pre-wrap"
             >
               {logQuery.isLoading

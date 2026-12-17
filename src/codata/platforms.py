@@ -176,11 +176,16 @@ class Registry:
 
     def resolve(self, platform_code: str, requested: str | None) -> PlatformProviderRuntime:
         platform = self.platform(platform_code)
-        requested = (requested or platform.default_provider or "cheapest").strip().lower()
-        if requested in {"auto", "cheapest", "default"}:
+        requested = (requested or "default").strip().lower()
+        if requested in {"auto", "cheapest"}:
             option = self.cheapest(platform_code)
             if not option:
-                raise PlatformConfigError("没有可用的采集服务商，请先在设置中配置对应平台的访问令牌")
+                raise PlatformConfigError("没有可用的采集服务商，请先在设置中配置对应平台的服务商")
+            return option
+        if requested == "default":
+            option = self.default_provider(platform_code)
+            if not option:
+                raise PlatformConfigError("没有可用的采集服务商，请先在设置中配置对应平台的服务商")
             return option
         option = platform.providers.get(requested)
         if not option:
@@ -213,6 +218,17 @@ class Registry:
                 user = option.user.price
                 user_search = option.user_search.price
                 share_link = option.share_link.price
+                adapter = option.provider.adapter
+                capabilities = {
+                    "supports_user_search": adapter
+                    in {"rnote", "everyinfra", "tikhub", "justoneapi", "socialdatax", "redfox"},
+                    "supports_profile_by_id": adapter in {"everyinfra", "tikhub"},
+                    "supports_share_link": adapter == "justoneapi"
+                    or (adapter == "tikhub" and platform.code == "douyin"),
+                    "supports_share_text_profile": adapter == "tikhub",
+                    "supports_link_extraction": adapter == "everyinfra"
+                    and platform.code == "douyin",
+                }
                 options.append(
                     {
                         "id": option.provider.id,
@@ -220,6 +236,7 @@ class Registry:
                         "ready": option.ready,
                         "enabled": option.enabled,
                         "auto_eligible": option.auto_eligible,
+                        **capabilities,
                         "search_page_size": _search_page_size(
                             option.provider.adapter, platform.code
                         ),

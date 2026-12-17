@@ -463,7 +463,7 @@ export function BulkLeadDialog({
               <input
                 ref={fileRef}
                 id="lead-bulk-file"
-                aria-label="????????"
+                aria-label="选择批量导入文件"
                 type="file"
                 accept=".csv,.txt,text/csv,text/plain"
                 className="sr-only"

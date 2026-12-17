@@ -207,13 +207,15 @@ def normalize_search_item(item: Any) -> tuple[dict[str, Any], dict[str, Any] | N
     if isinstance(raw_published, str) and not raw_published.strip().isdigit():
         try:
             from datetime import datetime as _datetime
+            from datetime import timezone as _timezone
 
-            published_at = int(
-                _datetime.fromisoformat(
-                    raw_published.strip().replace("Z", "+00:00")
-                ).timestamp()
+            parsed_dt = _datetime.fromisoformat(
+                raw_published.strip().replace("Z", "+00:00")
             )
-        except (TypeError, ValueError):
+            if parsed_dt.tzinfo is None:
+                parsed_dt = parsed_dt.replace(tzinfo=_timezone.utc)
+            published_at = int(parsed_dt.timestamp())
+        except (TypeError, ValueError, OSError, OverflowError):
             published_at = as_int(raw_published)
     else:
         published_at = as_int(raw_published)

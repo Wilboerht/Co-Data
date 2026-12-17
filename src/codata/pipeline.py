@@ -209,6 +209,33 @@ class Pipeline:
             provider, _ = resolve_provider(self.settings, platform, requested, api=self.api)
             return [provider]
         registry: Registry = load_registry(self.settings)
+        if requested == "default":
+            option = registry.default_provider(platform)
+            if option is not None:
+                options = [option]
+                if fallback:
+                    alternatives = [
+                        item
+                        for item in registry.options(platform)
+                        if item.ready
+                        and item.auto_eligible
+                        and item.provider.id != option.provider.id
+                    ]
+                    alternatives.sort(
+                        key=lambda item: (
+                            item.search.price.tokens(
+                                registry.usd_cny, registry.token_cny
+                            ),
+                            list(registry.platform(platform).providers).index(
+                                item.provider.id
+                            ),
+                        )
+                    )
+                    options.extend(alternatives)
+                return [
+                    build_provider(self.settings, item, platform)
+                    for item in options
+                ]
         if requested not in {"auto", "cheapest", "default"}:
             option = registry.resolve(platform, requested)
             options = [option]

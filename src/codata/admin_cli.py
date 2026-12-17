@@ -551,9 +551,15 @@ def _restore(
             key_tmp = key_dest.with_name(f".{key_dest.name}.restore-tmp-{uuid.uuid4().hex[:8]}")
             key_old = key_dest.with_name(f".{key_dest.name}.restore-old-{uuid.uuid4().hex[:8]}")
             try:
-                key_mode = (key_dest.stat().st_mode & 0o777) if key_dest.exists() else 0o600
+                key_mode = (
+                    (key_dest.stat().st_mode & 0o750)
+                    if key_dest.exists()
+                    else 0o640
+                )
+                if not key_mode:
+                    key_mode = 0o640
             except OSError:
-                key_mode = 0o600
+                key_mode = 0o640
             shutil.copy2(key_src, key_tmp)
             try:
                 os.chmod(key_tmp, key_mode or 0o600)
@@ -674,6 +680,15 @@ def _config_check(settings) -> None:
                 if item.enabled
             ]
             print(f"平台 {code}: {', '.join(options) or '无可用服务商'}")
+    from .config import valid_public_url
+
+    public_url_valid = valid_public_url(settings.public_url)
+    print(
+        "对外访问地址: "
+        f"{settings.public_url or '未配置'} · {'有效' if public_url_valid else '未配置或格式无效'}"
+    )
+    if not public_url_valid:
+        print("提示: 自动发件已暂停；管理员可在「自动发件」页面配置，或设置 CODATA_PUBLIC_URL 后重启")
     key_path = default_key_path()
     fingerprint = key_fingerprint()
     print(
@@ -681,7 +696,16 @@ def _config_check(settings) -> None:
         f"{'已初始化 ' + (fingerprint or '') if fingerprint else '未初始化'}"
     )
     if fingerprint is None:
-        print("提示: 首次保存发件账号时会自动生成密钥；如已有账号请恢复原密钥文件")
+        key_parent = key_path.parent
+        writable = False
+        try:
+            writable = key_parent.exists() and os.access(key_parent, os.W_OK)
+        except OSError:
+            writable = False
+        if writable:
+            print("提示: 首次保存发件账号时会自动生成密钥；如已有账号请恢复原密钥文件")
+        else:
+            print("提示: 密钥目录不可写，请由管理员执行 codata-admin email-key --init 初始化密钥")
     enabled = {"1", "true", "yes", "on"}
     print(
         "SMTP 内网地址: "

@@ -913,7 +913,7 @@ def run_once(
                     logger.exception("email worker heartbeat update failed")
             stats["sent"] += 1
             sent_total += 1
-        except EmailKeyError as exc:
+        except EmailKeyError:
             db.pause_email_campaign(
                 int(campaign["id"]), "加密密钥缺失或不匹配，请重新保存 SMTP 密码"
             )

@@ -12,6 +12,7 @@ frontend/dist/
 *.key
 *.pem
 *.sqlite*
+runtime.env
 backups/
 .ruff_cache/
 coverage/

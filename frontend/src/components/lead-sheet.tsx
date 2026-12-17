@@ -87,7 +87,6 @@ const IDENTITY_CONFIDENCE_LABELS: Record<string, string> = {
 };
 
 const PROVIDER_USER_SEARCH_IDS = new Set([
-  "dataflow",
   "rnote",
   "everyinfra",
   "tikhub",
@@ -101,12 +100,16 @@ function defaultProviderFor(
   accountId: string,
   profileUrl: string,
   configuredDefault?: string | null,
+  handleOnly = false,
 ): string {
   if (
     configuredDefault &&
     !["auto", "cheapest", "default"].includes(configuredDefault)
   ) {
-    return configuredDefault;
+    if (!handleOnly || PROVIDER_USER_SEARCH_IDS.has(configuredDefault)) {
+      return configuredDefault;
+    }
+    return "auto";
   }
   if (platform === "xhs" && (accountId.trim() || profileUrl.trim())) {
     return "dataflow";
@@ -177,6 +180,7 @@ export function LeadSheet({
   const dirtyRef = useRef(false);
   const syncedLeadIdRef = useRef<number | null>(null);
   const serverIdentityRef = useRef("");
+  const advancedIdentityEditedRef = useRef(false);
 
   useEffect(() => {
     if (!lead) return;
@@ -201,12 +205,14 @@ export function LeadSheet({
         settings?.platforms.find(
           (item) => item.code === (lead.platform || "xhs"),
         )?.default_provider,
+        !lead.account_id && !lead.profile_url && Boolean(lead.platform_handle),
       ),
     );
     setSourceRoundId(lead.source_round_id ? String(lead.source_round_id) : "none");
     setVerifyResult(null);
     setMismatchResult(null);
     setConfirmAction(null);
+    advancedIdentityEditedRef.current = false;
     syncedLeadIdRef.current = lead.id;
   }, [
     lead?.id,
@@ -228,14 +234,16 @@ export function LeadSheet({
   const identityDraft = identityChanged
     ? /^https?:\/\//i.test(identityValue)
       ? {
-          accountId: accountId.trim(),
+          accountId: advancedIdentityEditedRef.current ? accountId.trim() : "",
           platformHandle: "",
-          profileUrl: identityValue,
+          profileUrl: advancedIdentityEditedRef.current && profileUrl.trim()
+            ? profileUrl.trim()
+            : identityValue,
         }
       : {
-          accountId: accountId.trim(),
+          accountId: advancedIdentityEditedRef.current ? accountId.trim() : "",
           platformHandle: identityValue,
-          profileUrl: "",
+          profileUrl: advancedIdentityEditedRef.current ? profileUrl.trim() : "",
         }
     : {
         accountId: accountId.trim(),
@@ -259,12 +267,11 @@ export function LeadSheet({
     (needsHandleResolution
       ? (item.user_search_cost_tokens ?? item.search_cost_tokens ?? 0)
       : 0);
+  const supportsUserSearch = (item: (typeof providerOptions)[number]) =>
+    item.supports_user_search ?? PROVIDER_USER_SEARCH_IDS.has(item.id);
   const automaticProvider = providerOptions
     .filter((item) => item.ready && item.auto_eligible !== false)
-    .filter(
-      (item) =>
-        !needsHandleResolution || PROVIDER_USER_SEARCH_IDS.has(item.id),
-    )
+    .filter((item) => !needsHandleResolution || supportsUserSearch(item))
     .reduce<(typeof providerOptions)[number] | undefined>((best, item) => {
       if (!best) return item;
       return providerTotal(item) < providerTotal(best) ? item : best;
@@ -276,7 +283,7 @@ export function LeadSheet({
   );
   const providerReady = Boolean(selectedProvider?.ready);
   const providerSupportsHandleSearch = Boolean(
-    selectedProvider && PROVIDER_USER_SEARCH_IDS.has(selectedProvider.id),
+    selectedProvider && supportsUserSearch(selectedProvider),
   );
   const providerCanResolve =
     providerReady &&
@@ -595,7 +602,7 @@ export function LeadSheet({
                 ? "该线索没有关联轮次，无法转为达人"
                 : canCollect && fetchProfile && !providerCanResolve
                   ? needsHandleResolution && !providerSupportsHandleSearch
-                    ? "当前服务商不支持账号搜索，请选择 EveryInfra 或填写用户 ID / 主页链接"
+                                  ? "当前服务商不支持账号搜索，请选择支持账号搜索的服务商或填写用户 ID / 主页链接"
                     : "当前平台没有可用的采集服务商，请先在设置中配置"
                   : matched
                     ? canCollect
@@ -764,7 +771,7 @@ export function LeadSheet({
                     <Input
                       id="lead-nickname"
                       value={nickname}
-                      disabled={!editable}
+                      disabled={!editable || saveMutation.isPending}
                       onChange={(event) => setNickname(event.target.value)}
                       autoComplete="off"
                     />
@@ -809,11 +816,17 @@ export function LeadSheet({
                       <Input
                         id="lead-identity"
                         value={identityText}
-                        disabled={!editable}
+                        disabled={!editable || saveMutation.isPending}
                         onChange={(event) => {
-                          setIdentityText(event.target.value);
-                          setAccountId("");
-                          setProfileUrl("");
+                          const next = event.target.value;
+                          setIdentityText(next);
+                          if (next.trim() === identityInitial) {
+                            setAccountId(lead?.account_id || "");
+                            setProfileUrl(lead?.profile_url || "");
+                          } else if (!advancedIdentityEditedRef.current) {
+                            setAccountId("");
+                            setProfileUrl("");
+                          }
                           setVerifyResult(null);
                           setMismatchResult(null);
                           setConfirmAction(null);
@@ -844,8 +857,9 @@ export function LeadSheet({
                         <Input
                           id="lead-account"
                           value={accountId}
-                          disabled={!editable}
+                          disabled={!editable || saveMutation.isPending}
                           onChange={(event) => {
+                            advancedIdentityEditedRef.current = true;
                             setAccountId(event.target.value);
                             setVerifyResult(null);
                             setMismatchResult(null);
@@ -858,8 +872,9 @@ export function LeadSheet({
                         <Input
                           id="lead-profile-url"
                           value={profileUrl}
-                          disabled={!editable}
+                          disabled={!editable || saveMutation.isPending}
                           onChange={(event) => {
+                            advancedIdentityEditedRef.current = true;
                             setProfileUrl(event.target.value);
                             setVerifyResult(null);
                             setMismatchResult(null);
@@ -930,8 +945,7 @@ export function LeadSheet({
                       needsHandleResolution &&
                       !providerSupportsHandleSearch ? (
                         <p className="text-xs text-amber-600">
-                          {selectedProvider?.label} 不支持按平台账号搜索，请选择
-                          EveryInfra，或在高级中填写平台用户 ID / 主页链接。
+                          {selectedProvider?.label} 不支持按平台账号搜索，请选择支持账号搜索的服务商，或在高级中填写平台用户 ID / 主页链接。
                         </p>
                       ) : null}
                       {needsUserId ? (
@@ -1386,7 +1400,7 @@ export function LeadSheet({
                               ? "仅待核实/核实中的线索可以转换"
                               : fetchProfile && !providerCanResolve
                                 ? needsHandleResolution && !providerSupportsHandleSearch
-                                  ? "当前服务商不支持账号搜索，请选择 EveryInfra 或填写用户 ID / 主页链接"
+                    ? "当前服务商不支持账号搜索，请选择支持账号搜索的服务商或填写用户 ID / 主页链接"
                                   : "当前没有可用的采集服务商，请先选择或配置"
                                 : undefined
                       }

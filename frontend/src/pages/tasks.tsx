@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, RotateCw } from "lucide-react";
@@ -59,14 +59,24 @@ export function TasksPage() {
   const urlSearch = params.get("search") ?? "";
   const urlStatus = params.get("status") ?? "all";
   const urlArchived = params.get("archived") === "1";
+  const urlKey = params.toString();
+  const lastUrlKeyRef = useRef(urlKey);
+  const syncingFromUrlRef = useRef(false);
 
   useEffect(() => {
-    setSearch((current) => (current === urlSearch ? current : urlSearch));
-    setStatusFilter((current) => (current === urlStatus ? current : urlStatus));
-    setShowArchived((current) => (current === urlArchived ? current : urlArchived));
-  }, [urlSearch, urlStatus, urlArchived]);
+    if (urlKey === lastUrlKeyRef.current) return;
+    lastUrlKeyRef.current = urlKey;
+    syncingFromUrlRef.current = true;
+    setSearch(urlSearch);
+    setStatusFilter(urlStatus);
+    setShowArchived(urlArchived);
+  }, [urlKey, urlSearch, urlStatus, urlArchived]);
 
   useEffect(() => {
+    if (syncingFromUrlRef.current) {
+      syncingFromUrlRef.current = false;
+      return;
+    }
     const next = new URLSearchParams(params);
     if (search.trim()) next.set("search", search.trim());
     else next.delete("search");
@@ -75,6 +85,7 @@ export function TasksPage() {
     if (showArchived) next.set("archived", "1");
     else next.delete("archived");
     if (next.toString() !== params.toString()) {
+      lastUrlKeyRef.current = next.toString();
       setParams(next, { replace: true });
     }
   }, [search, statusFilter, showArchived, params, setParams]);
@@ -302,7 +313,7 @@ export function TasksPage() {
                             <span className="text-muted-foreground/60">·</span>
                             <span>{progress}%</span>
                           </div>
-                          {job.status === "done" ? null : <Progress value={progress} className="h-1" aria-label={`???? ${progress}%`} />}
+                          {job.status === "done" ? null : <Progress value={progress} className="h-1" aria-label={`采集进度 ${progress}%`} />}
                         </div>
                       )}
                     </TableCell>

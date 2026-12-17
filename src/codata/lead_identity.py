@@ -232,24 +232,51 @@ def _provider_for(
 ):
     registry = load_registry(settings)
     if provider_code in {"auto", "cheapest", "default"}:
+        preferred_option = None
+        if provider_code == "default" and hasattr(registry, "default_provider"):
+            try:
+                preferred_option = registry.default_provider(platform)
+            except Exception:
+                preferred_option = None
+        if preferred_option is not None and not capability:
+            return build_provider(settings, preferred_option, platform)
         if capability and hasattr(registry, "options"):
             def _capability_price(option: Any) -> float:
-                endpoint = getattr(
-                    option,
-                    "user" if capability == "supports_user_search" else "search",
-                    None,
-                )
+                if capability == "supports_user_search":
+                    endpoint_name = "user_search"
+                elif capability in {
+                    "supports_share_link",
+                    "supports_share_text_profile",
+                    "supports_link_extraction",
+                }:
+                    endpoint_name = "share_link"
+                else:
+                    endpoint_name = "user"
+                endpoint = getattr(option, endpoint_name, None)
                 price = getattr(endpoint, "price", None)
+                if price is None:
+                    fallback = getattr(option, "search", None)
+                    price = getattr(fallback, "price", None)
                 if price is None:
                     return float("inf")
                 return float(price.tokens(registry.usd_cny, registry.token_cny))
 
             option_list = list(registry.options(platform))
+            if preferred_option is not None and preferred_option in option_list:
+                option_list.remove(preferred_option)
+                option_list.insert(0, preferred_option)
             sorted_options = [
                 option
                 for _, option in sorted(
                     enumerate(option_list),
-                    key=lambda pair: (_capability_price(pair[1]), pair[0]),
+                    key=lambda pair: (
+                        0
+                        if preferred_option is not None
+                        and pair[1] is preferred_option
+                        else 1,
+                        _capability_price(pair[1]),
+                        pair[0],
+                    ),
                 )
             ]
             unknown_option = None

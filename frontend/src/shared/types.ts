@@ -727,6 +727,11 @@ export interface PlatformProviderPrice {
   ready: boolean;
   enabled: boolean;
   auto_eligible?: boolean;
+  supports_user_search?: boolean;
+  supports_profile_by_id?: boolean;
+  supports_share_link?: boolean;
+  supports_share_text_profile?: boolean;
+  supports_link_extraction?: boolean;
   search_page_size?: number;
   search_cost_native: string;
   search_currency: string;

@@ -273,7 +273,7 @@ function SignatureEditor({
             <input
               ref={fileRef}
               type="file"
-              aria-label="?????? Logo"
+              aria-label="上传公司签名 Logo"
               accept="image/png,image/jpeg,image/webp"
               className="sr-only"
               onChange={(event) => {

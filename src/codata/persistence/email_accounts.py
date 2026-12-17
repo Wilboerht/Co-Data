@@ -254,6 +254,8 @@ class EmailAccountsMixin:
             updates["jitter_seconds"] = max(
                 0, min(600, int(updates["jitter_seconds"] or 0))
             )
+        if "username" in updates:
+            updates["username"] = str(updates["username"] or "").strip()[:200]
         if "auto_mark_contacted" in updates:
             updates["auto_mark_contacted"] = 1 if updates["auto_mark_contacted"] else 0
         connection_fields = {

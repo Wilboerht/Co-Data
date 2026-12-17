@@ -145,6 +145,38 @@ class BackupRestoreTests(unittest.TestCase):
             else:
                 os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
 
+    @unittest.skipIf(os.name == "nt", "Windows 不提供 POSIX 权限位")
+    def test_restore_fresh_email_key_is_group_readable(self) -> None:
+        from codata.email_crypto import encrypt_secret
+
+        old_key = os.environ.get("CODATA_EMAIL_KEY_FILE")
+        source_key = self.root / "source-email.key"
+        os.environ["CODATA_EMAIL_KEY_FILE"] = str(source_key)
+        try:
+            encrypt_secret("smtp-secret")
+            target = self._create_backup()
+            self.db.close()
+            destination = self.data / "restored-email.key"
+            try:
+                _restore(
+                    self.settings,
+                    str(target),
+                    check_only=False,
+                    yes=True,
+                    project_root=self.root,
+                    runtime_env=self.runtime_env,
+                    email_key_path=destination,
+                )
+                self.assertTrue(destination.is_file())
+                self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o640)
+            finally:
+                self.db = Database(self.data)
+        finally:
+            if old_key is None:
+                os.environ.pop("CODATA_EMAIL_KEY_FILE", None)
+            else:
+                os.environ["CODATA_EMAIL_KEY_FILE"] = old_key
+
     def test_verify_detects_tampered_email_key(self) -> None:
         target = self._create_backup()
         (target / "email.key").write_bytes(b"tampered-key")

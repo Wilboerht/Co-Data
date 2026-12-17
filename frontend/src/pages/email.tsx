@@ -876,15 +876,17 @@ export function EmailPage() {
           </div>
         ) : null}
 
-        {tab === "outbox" && !accountsQuery.isLoading && !templatesQuery.isLoading ? (
+        {tab === "outbox" &&
+        !settingsQuery.isLoading &&
+        !settingsQuery.isError &&
+        !accountsQuery.isLoading &&
+        !accountsQuery.isError &&
+        !templatesQuery.isLoading &&
+        !templatesQuery.isError ? (
           <EmailReadinessCard
             isAdmin={isAdmin}
             publicUrl={publicUrlInput}
-            publicUrlValid={
-              settingsQuery.isError
-                ? false
-                : settingsQuery.data?.email_public_url_valid === true
-            }
+            publicUrlValid={settingsQuery.data?.email_public_url_valid === true}
             workerError={workerQuery.isError}
             workerStale={workerQuery.data?.stale === true && settingsQuery.data?.email_public_url_valid === true}
             workerLastTickAt={workerQuery.data?.last_tick_at}
@@ -901,6 +903,40 @@ export function EmailPage() {
             onOpenAccounts={() => setTab("accounts")}
             onOpenTemplates={() => setTab("templates")}
           />
+        ) : null}
+
+        {tab === "outbox" &&
+        isAdmin &&
+        !settingsQuery.isLoading &&
+        !settingsQuery.isError &&
+        settingsQuery.data?.email_public_url_valid === true &&
+        !accountsQuery.isLoading &&
+        !accountsQuery.isError &&
+        !templatesQuery.isLoading &&
+        !templatesQuery.isError ? (
+          <details className="rounded-lg border bg-card px-3 py-2 text-xs">
+            <summary className="cursor-pointer select-none text-muted-foreground">
+              对外访问地址：{settingsQuery.data.email_public_url || "未配置"}（修改 / 清空）
+            </summary>
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <Input
+                aria-label="修改对外访问地址"
+                value={publicUrlInput}
+                onChange={(event) => setPublicUrlInput(event.target.value)}
+                placeholder="https://codata.example.com"
+              />
+              <Button
+                size="sm"
+                onClick={() => publicUrlMutation.mutate(publicUrlInput.trim())}
+                disabled={publicUrlMutation.isPending}
+              >
+                保存地址
+              </Button>
+            </div>
+            <p className="mt-1 text-muted-foreground">
+              清空后保存会暂停自动发件，保存后立即生效。
+            </p>
+          </details>
         ) : null}
 
         <TabsContent value="accounts" className="space-y-6">

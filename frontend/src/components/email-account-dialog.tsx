@@ -176,24 +176,24 @@ export function EmailAccountDialog({
     onSuccess: async (saved, testAfterSave) => {
       setDirty(false);
       onDirtyChange(false);
-      await onSaved(saved);
       if (!testAfterSave) {
+        await onSaved(saved);
         toast.success(account ? "发件设置已保存" : "发件账号已创建");
         close(true);
         return;
       }
       try {
         await api.testEmailAccount(saved.id, "");
-        toast.success("账号已保存，SMTP 连接验证成功");
         await onSaved(saved);
+        toast.success("账号已保存，SMTP 连接验证成功");
         close(true);
       } catch (error) {
+        await onSaved(saved);
         toast.error(
           `账号已保存，但 SMTP 测试失败：${
             error instanceof Error ? error.message : "未知错误"
           }`,
         );
-        await onSaved(saved);
       }
     },
     onError: (error) =>

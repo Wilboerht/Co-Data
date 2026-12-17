@@ -346,7 +346,11 @@ def resume_paused_email_campaigns(
         raise HTTPException(404, "发件账号不存在")
     _require_email_account_manager(account, actor)
     if not bool(account.get("enabled")):
-        raise HTTPException(400, "发件账号已停用，请先启用后再恢复任务")
+        raise HTTPException(400, "发件账号已停用，请先启用后再恢复活动")
+    if not account.get("last_test_at") or str(
+        account.get("last_test_error") or ""
+    ).strip():
+        raise HTTPException(400, "发件账号连接配置已变更或尚未通过测试，请先发送测试成功后恢复")
     resumed = db.resume_paused_campaigns_for_account(account_id)
     if resumed:
         db.audit(

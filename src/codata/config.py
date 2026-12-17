@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -48,6 +49,12 @@ def valid_public_url(value: str) -> bool:
     try:
         address = ipaddress.ip_address(host)
     except ValueError:
+        parts = host.split(".")
+        if all(
+            re.fullmatch(r"0x[0-9a-f]+|[0-9]+", part or "")
+            for part in parts
+        ):
+            return False
         if not allow_private and "." not in host:
             return False
         return True
